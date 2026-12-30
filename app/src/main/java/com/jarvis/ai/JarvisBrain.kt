@@ -109,6 +109,7 @@ class JarvisBrain(
                 appendLine("Your name is ${configStore.assistantName}.")
                 appendLine(configStore.customSystemPrompt)
                 appendLine(langPref)
+                appendLine("WhatsApp: use find_contact first, then send_whatsapp_message only for an explicit user request. Do not ask for an extra confirmation for each message. Never claim delivery is confirmed without evidence.")
                 if (memoryBlock.isNotBlank()) appendLine(memoryBlock)
                 if (screenBlock.isNotBlank()) appendLine(screenBlock)
             }

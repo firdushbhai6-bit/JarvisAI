@@ -275,6 +275,19 @@ object GeminiToolSchema {
             )
         )
 
+
+        declarations.put(
+            fn(
+                name = "send_whatsapp_message",
+                description = "Send a WhatsApp message to a saved contact only when the user explicitly requests sending it.",
+                props = mapOf(
+                    "contact_name" to prop("string", "Saved contact name."),
+                    "message" to prop("string", "Exact message text to send.")
+                ),
+                required = listOf("contact_name", "message")
+            )
+        )
+
         return declarations
     }
 

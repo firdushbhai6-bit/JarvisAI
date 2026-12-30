@@ -64,6 +64,88 @@ class JarvisActionEngine(
                 )
             }
 
+
+            "send_whatsapp_message" -> {
+                val contactName = args.optString("contact_name").trim()
+                val message = args.optString("message").trim()
+
+                if (contactName.isBlank() || message.isBlank()) {
+                    return ToolExecutionResult(false, "Contact name and message are required.")
+                }
+
+                val (matches, error) = contactsCaller.findContacts(contactName)
+                if (error != null) return ToolExecutionResult(false, error)
+                if (matches.isEmpty()) {
+                    return ToolExecutionResult(false, "Contact not found: $contactName")
+                }
+                if (matches.size > 1) {
+                    val names = matches.joinToString(", ") { it.name }
+                    return ToolExecutionResult(false, "Multiple contacts matched: $names. Specify the exact contact.")
+                }
+
+                val contact = matches.first()
+                val rawPhone = contact.phoneNumber.trim()
+                var number = rawPhone.filter { it.isDigit() }
+
+                if (rawPhone.startsWith("+")) {
+                    // Already an international number.
+                } else if (number.startsWith("00")) {
+                    number = number.removePrefix("00")
+                } else if (number.length == 10) {
+                    number = "91$number"
+                } else if (number.length == 11 && number.startsWith("0")) {
+                    number = "91${number.drop(1)}"
+                }
+
+                if (number.length !in 11..15) {
+                    return ToolExecutionResult(false, "Invalid or unsupported international phone number.")
+                }
+
+                val accessibility = JarvisAccessibilityService.getInstance()
+                    ?: return ToolExecutionResult(false, "Enable JARVIS Accessibility Service once in Android Settings.")
+
+                var launched = false
+                for (packageName in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+                    try {
+                        val intent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://wa.me/$number")
+                        ).apply {
+                            setPackage(packageName)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                        launched = true
+                        break
+                    } catch (_: Exception) {
+                    }
+                }
+
+                if (!launched) {
+                    return ToolExecutionResult(false, "WhatsApp or WhatsApp Business is not available.")
+                }
+
+                kotlinx.coroutines.delay(2500)
+
+                if (!accessibility.isWhatsAppActive()) {
+                    return ToolExecutionResult(false, "WhatsApp chat did not open. No message was sent.")
+                }
+                if (!accessibility.typeWhatsAppMessage(message)) {
+                    return ToolExecutionResult(false, "Could not identify the WhatsApp message box. No Send action was performed.")
+                }
+
+                kotlinx.coroutines.delay(500)
+
+                if (!accessibility.clickWhatsAppSend()) {
+                    return ToolExecutionResult(false, "Message was typed, but the Send button was not found.")
+                }
+
+                ToolExecutionResult(
+                    true,
+                    "Send button tapped for ${contact.name}. WhatsApp delivery status is not confirmed."
+                )
+            }
+
             "flashlight_control" -> hardwareController.setFlashlight(args.optBoolean("state", true))
 
             "set_volume" -> hardwareController.setVolume(

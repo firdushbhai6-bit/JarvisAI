@@ -172,6 +172,82 @@ class JarvisAccessibilityService : AccessibilityService() {
         return findFirstEditable(root)
     }
 
+
+    fun isWhatsAppActive(): Boolean {
+        val packageName = rootInActiveWindow?.packageName?.toString() ?: return false
+        return packageName == "com.whatsapp" || packageName == "com.whatsapp.w4b"
+    }
+
+    fun typeWhatsAppMessage(message: String): Boolean {
+        if (!isWhatsAppActive() || message.isBlank()) return false
+        val root = rootInActiveWindow ?: return false
+
+        fun findComposer(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            val viewId = node.viewIdResourceName.orEmpty()
+            val hint = node.hintText?.toString().orEmpty()
+            val isComposer = node.isEditable && (
+                viewId.endsWith(":id/entry") ||
+                hint.contains("message", ignoreCase = true) ||
+                hint.contains("संदेश", ignoreCase = true)
+            )
+            if (isComposer) return node
+
+            for (index in 0 until node.childCount) {
+                val child = node.getChild(index) ?: continue
+                val found = findComposer(child)
+                if (found != null) return found
+            }
+            return null
+        }
+
+        val composer = findComposer(root) ?: return false
+        composer.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val arguments = Bundle().apply {
+            putCharSequence(
+                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                message
+            )
+        }
+        return composer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+    }
+
+    fun clickWhatsAppSend(): Boolean {
+        if (!isWhatsAppActive()) return false
+        val root = rootInActiveWindow ?: return false
+
+        fun findSend(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            val viewId = node.viewIdResourceName.orEmpty()
+            val label = (
+                node.text?.toString().orEmpty() + " " +
+                node.contentDescription?.toString().orEmpty()
+            ).trim()
+
+            val matches = viewId.endsWith(":id/send") ||
+                label.equals("send", true) ||
+                label.equals("send message", true) ||
+                label.equals("भेजें", true)
+
+            if (matches) {
+                var current: AccessibilityNodeInfo? = node
+                while (current != null) {
+                    if (current.isClickable) return current
+                    current = current.parent
+                }
+                return node
+            }
+
+            for (index in 0 until node.childCount) {
+                val child = node.getChild(index) ?: continue
+                val found = findSend(child)
+                if (found != null) return found
+            }
+            return null
+        }
+
+        val button = findSend(root) ?: return false
+        return button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
     fun performSystemAction(action: String): Boolean {
         val code = when (action.lowercase()) {
             "home" -> GLOBAL_ACTION_HOME
