@@ -11,3 +11,6 @@
 *.jks
 *.keystore
 !app/keystore/debug.keystore
+*.bak-*
+github-app-release.apk
+.termux-check/
