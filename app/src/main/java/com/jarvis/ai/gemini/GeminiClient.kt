@@ -128,6 +128,7 @@ class GeminiClient {
             )
 
             var finalReply = ""
+            var receivedFinalResponse = false
             for (step in 0 until 6) {
                 if (isCancelled()) {
                     throw InterruptedException("Cancelled by user speech interruption.")
@@ -177,6 +178,7 @@ class GeminiClient {
 
                 if (functionCalls.isEmpty()) {
                     finalReply = textChunks.joinToString("\n").trim()
+                    receivedFinalResponse = finalReply.isNotBlank()
                     break
                 }
 
@@ -186,7 +188,16 @@ class GeminiClient {
                         throw InterruptedException("Cancelled by user speech interruption.")
                     }
                     onStatus("Executing ${call.name}...")
-                    val toolResult = executeTool(call)
+                    val toolResult = try {
+                        executeTool(call)
+                    } catch (cancelled: InterruptedException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        ToolExecutionResult(
+                            success = false,
+                            message = "Tool ${call.name} failed: ${error.message ?: error.javaClass.simpleName}"
+                        )
+                    }
                     functionResponseParts.put(JSONObject().apply {
                         put("functionResponse", JSONObject().apply {
                             put("name", call.name)
@@ -201,7 +212,10 @@ class GeminiClient {
                 })
             }
 
-            finalReply.ifBlank { "Task completed, sir." }
+            if (!receivedFinalResponse) {
+                throw IllegalStateException("Gemini tool loop ended without a final response.")
+            }
+            finalReply
         }
     }
 

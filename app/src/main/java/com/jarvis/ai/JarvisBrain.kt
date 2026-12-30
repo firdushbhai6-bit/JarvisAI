@@ -9,6 +9,7 @@ import com.jarvis.ai.data.security.ScreenAwarenessMode
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiChatTurn
 import com.jarvis.ai.gemini.GeminiClient
+import com.jarvis.ai.intelligence.JarvisIntelligenceEngine
 import com.jarvis.ai.gemini.JarvisUiState
 import com.jarvis.ai.voice.JarvisVoiceEngine
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +32,8 @@ class JarvisBrain(
 
     private val _lastResponse = MutableStateFlow("JARVIS AI standing by, sir.")
     val lastResponse: StateFlow<String> = _lastResponse.asStateFlow()
+
+    private val intelligenceEngine = JarvisIntelligenceEngine()
 
     private var activeRequestJob: Job? = null
     @Volatile
@@ -108,6 +111,7 @@ class JarvisBrain(
             val systemPrompt = buildString {
                 appendLine("Your name is ${configStore.assistantName}.")
                 appendLine(configStore.customSystemPrompt)
+                appendLine(intelligenceEngine.buildInstructions(text))
                 appendLine(langPref)
                 appendLine("WhatsApp: use find_contact first, then send_whatsapp_message only for an explicit user request. Do not ask for an extra confirmation for each message. Never claim delivery is confirmed without evidence.")
                 if (memoryBlock.isNotBlank()) appendLine(memoryBlock)

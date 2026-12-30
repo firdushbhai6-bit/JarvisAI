@@ -3,6 +3,7 @@ package com.jarvis.ai.automation
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.util.Base64
 import com.jarvis.ai.gemini.ToolExecutionResult
 
 class TermuxController(private val context: Context) {
@@ -18,75 +19,159 @@ class TermuxController(private val context: Context) {
 
     fun validateCommand(command: String): Pair<Boolean, String> {
         val trimmed = command.trim()
+
         if (trimmed.isBlank()) return false to "Command cannot be empty."
-        val lower = trimmed.lowercase()
-        val blockedPatterns = listOf(
-            "rm -rf /",
-            "rm -rf /*",
-            "mkfs",
-            "dd if=",
-            ":(){ :|:& };:",
-            "chmod -r 777 /",
-            "shutdown",
-            "reboot",
-            "su -c"
-        )
-        for (pattern in blockedPatterns) {
-            if (lower.contains(pattern)) {
-                return false to "Blocked potentially destructive command pattern: '$pattern'."
-            }
+        if (trimmed.length > MAX_COMMAND_LENGTH) {
+            return false to "Command exceeds the maximum allowed length."
         }
+
+        if (trimmed.any { it.isISOControl() }) {
+            return false to "Control characters and multiline commands are not allowed."
+        }
+
+        if (trimmed.any { it in SHELL_OPERATORS }) {
+            return false to "Shell chaining, redirection and command substitution are not allowed."
+        }
+
+        val tokens = trimmed.split(Regex("\\s+"))
+        val executable = tokens.firstOrNull()
+            ?.substringAfterLast('/')
+            ?.lowercase()
+            ?: return false to "Invalid command."
+
+        if (executable in BLOCKED_COMMANDS ||
+            executable.startsWith("mkfs") ||
+            executable.startsWith("termux-reset")
+        ) {
+            return false to "Blocked potentially destructive command: '$executable'."
+        }
+
+        val lower = trimmed.lowercase()
+        if (lower.contains("git reset --hard") ||
+            lower.contains("git clean -") ||
+            Regex("""\bfind\b.*\s-delete\b""").containsMatchIn(lower)
+        ) {
+            return false to "Blocked destructive command pattern."
+        }
+
         return true to "OK"
     }
 
-    fun runCommand(command: String, workdir: String? = null, background: Boolean = false): ToolExecutionResult {
+    private fun validateWorkdir(workdir: String?): Pair<Boolean, String> {
+        if (workdir.isNullOrBlank()) return true to TERMUX_HOME
+
+        val path = workdir.trim()
+
+        if (path.any { it.isISOControl() } ||
+            !SAFE_PATH.matches(path)
+        ) {
+            return false to "Invalid Termux working directory."
+        }
+
+        val absolute = if (path.startsWith("/")) {
+            path
+        } else {
+            "$TERMUX_HOME/$path"
+        }
+
+        if (absolute != TERMUX_HOME &&
+            !absolute.startsWith("$TERMUX_HOME/")
+        ) {
+            return false to "Working directory must remain inside Termux home."
+        }
+
+        val relative = absolute.removePrefix("$TERMUX_HOME/")
+        if (relative.split('/').any { it == ".." || it == "." }) {
+            return false to "Path traversal is not allowed."
+        }
+
+        return true to absolute
+    }
+
+    fun runCommand(
+        command: String,
+        workdir: String? = null,
+        background: Boolean = false
+    ): ToolExecutionResult {
+        val (valid, reason) = validateCommand(command)
+        if (!valid) return ToolExecutionResult(false, reason)
+
+        val (workdirValid, safeWorkdir) = validateWorkdir(workdir)
+        if (!workdirValid) return ToolExecutionResult(false, safeWorkdir)
+
+        return dispatchCommand(command.trim(), safeWorkdir, background)
+    }
+
+    private fun dispatchCommand(
+        command: String,
+        workdir: String,
+        background: Boolean
+    ): ToolExecutionResult {
         if (!isTermuxInstalled()) {
             return ToolExecutionResult(
                 success = false,
                 message = "Termux (com.termux) is not installed on this device."
             )
         }
-        val (valid, reason) = validateCommand(command)
-        if (!valid) {
-            return ToolExecutionResult(success = false, message = reason)
-        }
 
         return try {
             val intent = Intent(ACTION_RUN_COMMAND).apply {
                 setClassName(TERMUX_PACKAGE, TERMUX_RUN_COMMAND_SERVICE)
-                putExtra(EXTRA_COMMAND_PATH, "/data/data/com.termux/files/usr/bin/bash")
+                putExtra(EXTRA_COMMAND_PATH, "$TERMUX_PREFIX/bin/bash")
                 putExtra(EXTRA_ARGUMENTS, arrayOf("-lc", command))
-                putExtra(EXTRA_WORKDIR, workdir ?: TERMUX_HOME)
+                putExtra(EXTRA_WORKDIR, workdir)
                 putExtra(EXTRA_BACKGROUND, background)
             }
+
             context.startService(intent)
+
             ToolExecutionResult(
                 success = true,
-                message = "Dispatched command to Termux: '$command'. Note: Termux requires 'allow-external-apps=true' in ~/.termux/termux.properties."
+                message = "Command dispatched to Termux. Execution completion is not yet verified. Ensure allow-external-apps=true is configured in ~/.termux/termux.properties."
             )
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             ToolExecutionResult(
                 success = false,
-                message = "Termux RUN_COMMAND permission denied. Grant 'Run commands in Termux environment' in Android App Permissions and set allow-external-apps=true in ~/.termux/termux.properties."
+                message = "Termux RUN_COMMAND permission denied. Enable external app command access in Termux settings."
             )
         } catch (e: Exception) {
             ToolExecutionResult(
                 success = false,
-                message = "Failed to invoke Termux: ${e.message}"
+                message = "Failed to invoke Termux: ${e.message ?: "Unknown error"}"
             )
         }
     }
 
     fun writeFile(relativePath: String, content: String): ToolExecutionResult {
-        val cleanPath = relativePath.trim().removePrefix("/")
-        if (cleanPath.contains("..")) {
-            return ToolExecutionResult(false, "Invalid relative path (cannot contain '..').")
+        val path = relativePath.trim()
+
+        if (path.isBlank() ||
+            path.startsWith("/") ||
+            !SAFE_PATH.matches(path) ||
+            path.split('/').any { it.isBlank() || it == "." || it == ".." }
+        ) {
+            return ToolExecutionResult(
+                false,
+                "Invalid file path. Use a safe relative path inside Termux home."
+            )
         }
-        val fullPath = "$TERMUX_HOME/$cleanPath"
+
+        if (content.length > MAX_FILE_LENGTH) {
+            return ToolExecutionResult(false, "File content exceeds the maximum allowed size.")
+        }
+
+        val fullPath = "$TERMUX_HOME/$path"
         val parentDir = fullPath.substringBeforeLast('/')
-        val b64 = android.util.Base64.encodeToString(content.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-        val cmd = "mkdir -p '$parentDir' && echo '$b64' | base64 -d > '$fullPath'"
-        return runCommand(cmd, background = true)
+        val encoded = Base64.encodeToString(
+            content.toByteArray(Charsets.UTF_8),
+            Base64.NO_WRAP
+        )
+
+        // Paths are restricted to safe characters before being inserted into the shell command.
+        val command = "mkdir -p -- '$parentDir' && printf '%s' '$encoded' | base64 -d > '$fullPath'"
+
+        // Internal file-write command is constructed from validated paths and Base64 content.
+        return dispatchCommand(command, TERMUX_HOME, true)
     }
 
     companion object {
@@ -98,5 +183,19 @@ class TermuxController(private val context: Context) {
         const val EXTRA_WORKDIR = "com.termux.RUN_COMMAND_WORKDIR"
         const val EXTRA_BACKGROUND = "com.termux.RUN_COMMAND_BACKGROUND"
         const val TERMUX_HOME = "/data/data/com.termux/files/home"
+        private const val TERMUX_PREFIX = "/data/data/com.termux/files/usr"
+        private const val MAX_COMMAND_LENGTH = 8192
+        private const val MAX_FILE_LENGTH = 1_048_576
+
+        private const val SHELL_OPERATORS = ";|&><`\\" + "$" + "(){}"
+
+        private val SAFE_PATH = Regex("""[A-Za-z0-9._/-]+""")
+
+        private val BLOCKED_COMMANDS = setOf(
+            "rm", "rmdir", "dd", "shred", "wipe",
+            "chmod", "chown", "reboot", "shutdown",
+            "halt", "poweroff", "su", "sudo", "doas",
+            "chroot", "mount", "umount"
+        )
     }
 }
