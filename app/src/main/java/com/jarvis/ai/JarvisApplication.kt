@@ -1,0 +1,109 @@
+package com.jarvis.ai
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import com.jarvis.ai.automation.AppLauncher
+import com.jarvis.ai.automation.ContactsCaller
+import com.jarvis.ai.automation.HardwareController
+import com.jarvis.ai.automation.JarvisActionEngine
+import com.jarvis.ai.automation.ResearchEngine
+import com.jarvis.ai.automation.TermuxController
+import com.jarvis.ai.data.db.JarvisDatabase
+import com.jarvis.ai.data.security.SecureConfigStore
+import com.jarvis.ai.gemini.GeminiClient
+import com.jarvis.ai.voice.JarvisVoiceEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+class JarvisApplication : Application() {
+
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    lateinit var configStore: SecureConfigStore
+        private set
+    lateinit var database: JarvisDatabase
+        private set
+    lateinit var geminiClient: GeminiClient
+        private set
+    lateinit var appLauncher: AppLauncher
+        private set
+    lateinit var contactsCaller: ContactsCaller
+        private set
+    lateinit var hardwareController: HardwareController
+        private set
+    lateinit var termuxController: TermuxController
+        private set
+    lateinit var researchEngine: ResearchEngine
+        private set
+    lateinit var actionEngine: JarvisActionEngine
+        private set
+    lateinit var voiceEngine: JarvisVoiceEngine
+        private set
+    lateinit var brain: JarvisBrain
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannels()
+
+        configStore = SecureConfigStore(this)
+        database = JarvisDatabase.getInstance(this)
+        val dao = database.jarvisDao()
+
+        geminiClient = GeminiClient()
+        appLauncher = AppLauncher(this, dao)
+        contactsCaller = ContactsCaller(this)
+        hardwareController = HardwareController(this)
+        termuxController = TermuxController(this)
+        researchEngine = ResearchEngine(geminiClient, configStore, dao)
+        actionEngine = JarvisActionEngine(
+            context = this,
+            configStore = configStore,
+            dao = dao,
+            appLauncher = appLauncher,
+            contactsCaller = contactsCaller,
+            hardwareController = hardwareController,
+            termuxController = termuxController,
+            researchEngine = researchEngine
+        )
+        voiceEngine = JarvisVoiceEngine(this, configStore, appScope)
+        brain = JarvisBrain(
+            configStore = configStore,
+            dao = dao,
+            geminiClient = geminiClient,
+            actionEngine = actionEngine,
+            voiceEngine = voiceEngine,
+            scope = appScope
+        )
+    }
+
+    private fun createNotificationChannels() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java)
+            val hudChannel = NotificationChannel(
+                CHANNEL_FLOATING_HUD,
+                "JARVIS Floating Assistant",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Keeps the floating JARVIS bubble and voice operator active."
+            }
+            val screenChannel = NotificationChannel(
+                CHANNEL_SCREEN_CAPTURE,
+                "JARVIS Screen Awareness",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Indicates when JARVIS Screen Awareness capture is active."
+            }
+            nm.createNotificationChannel(hudChannel)
+            nm.createNotificationChannel(screenChannel)
+        }
+    }
+
+    companion object {
+        const val CHANNEL_FLOATING_HUD = "jarvis_floating_hud"
+        const val CHANNEL_SCREEN_CAPTURE = "jarvis_screen_capture"
+    }
+}

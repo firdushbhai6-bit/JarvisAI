@@ -1,0 +1,194 @@
+package com.jarvis.ai.accessibility
+
+import android.accessibilityservice.AccessibilityService
+import android.os.Build
+import android.os.Bundle
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import com.jarvis.ai.data.security.ScreenAwarenessMode
+import java.lang.ref.WeakReference
+
+class JarvisAccessibilityService : AccessibilityService() {
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instanceRef = WeakReference(this)
+        ScreenContextHolder.setAccessibilityConnected(true)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (ScreenContextHolder.awarenessMode.value == ScreenAwarenessMode.CONTINUOUS) {
+            captureSnapshot()
+        }
+    }
+
+    override fun onInterrupt() {
+        // No-op
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        ScreenContextHolder.setAccessibilityConnected(false)
+        if (instanceRef?.get() == this) {
+            instanceRef = null
+        }
+    }
+
+    fun captureSnapshot(): ScreenSnapshot {
+        val root = rootInActiveWindow ?: return ScreenSnapshot()
+        val pkg = root.packageName?.toString().orEmpty()
+        val elements = mutableListOf<ScreenUiElement>()
+        val textLines = LinkedHashSet<String>()
+
+        fun traverse(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 25 || elements.size >= 140) return
+            // Respect privacy: never read password fields
+            if (node.isPassword) return
+
+            val text = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val cls = node.className?.toString()?.substringAfterLast('.') ?: ""
+
+            if (text.isNotBlank() || desc.isNotBlank() || node.isEditable || node.isClickable) {
+                elements.add(
+                    ScreenUiElement(
+                        text = text,
+                        contentDescription = desc,
+                        className = cls,
+                        isClickable = node.isClickable,
+                        isEditable = node.isEditable,
+                        isFocused = node.isFocused
+                    )
+                )
+                if (text.isNotBlank()) textLines.add(text)
+                else if (desc.isNotBlank()) textLines.add(desc)
+            }
+
+            for (i in 0 until node.childCount) {
+                traverse(node.getChild(i), depth + 1)
+            }
+        }
+
+        traverse(root, 0)
+        val snapshot = ScreenSnapshot(
+            packageName = pkg,
+            elements = elements,
+            visibleTextSummary = textLines.joinToString("\n"),
+            timestamp = System.currentTimeMillis()
+        )
+        ScreenContextHolder.updateSnapshot(snapshot)
+        return snapshot
+    }
+
+    fun clickByLabel(label: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val target = label.trim().lowercase()
+        if (target.isBlank()) return false
+
+        fun findAndClick(node: AccessibilityNodeInfo?): Boolean {
+            if (node == null || node.isPassword) return false
+            val text = node.text?.toString()?.trim()?.lowercase().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            if (text == target || desc == target || text.contains(target) || desc.contains(target)) {
+                var clickableNode: AccessibilityNodeInfo? = node
+                while (clickableNode != null && !clickableNode.isClickable) {
+                    clickableNode = clickableNode.parent
+                }
+                if (clickableNode != null && clickableNode.isClickable) {
+                    return clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
+            }
+            for (i in 0 until node.childCount) {
+                if (findAndClick(node.getChild(i))) return true
+            }
+            return false
+        }
+
+        return findAndClick(root)
+    }
+
+    fun scrollScreen(direction: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val action = when (direction.lowercase()) {
+            "up", "left" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            else -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        }
+
+        fun findScrollable(node: AccessibilityNodeInfo?): Boolean {
+            if (node == null) return false
+            if (node.isScrollable) {
+                if (node.performAction(action)) return true
+            }
+            for (i in 0 until node.childCount) {
+                if (findScrollable(node.getChild(i))) return true
+            }
+            return false
+        }
+
+        return findScrollable(root)
+    }
+
+    fun typeText(text: String, submit: Boolean = false, append: Boolean = false): Pair<Boolean, String> {
+        val root = rootInActiveWindow ?: return false to "No active window found."
+        val targetNode = findFocusedOrEditableNode(root)
+            ?: return false to "No accessible text input field found on the current screen."
+
+        if (targetNode.isPassword) {
+            return false to "Refused to type into a protected password field."
+        }
+
+        targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val finalText = if (append && !targetNode.text.isNullOrBlank()) {
+            "${targetNode.text} $text"
+        } else {
+            text
+        }
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, finalText)
+        }
+        val setOk = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!setOk) {
+            return false to "This input field did not accept programmatic text entry."
+        }
+
+        if (submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            targetNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+        return true to if (submit) "Typed text and submitted." else "Typed text into input field."
+    }
+
+    private fun findFocusedOrEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null && focused.isEditable) return focused
+
+        fun findFirstEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null || node.isPassword) return null
+            if (node.isEditable) return node
+            for (i in 0 until node.childCount) {
+                findFirstEditable(node.getChild(i))?.let { return it }
+            }
+            return null
+        }
+        return findFirstEditable(root)
+    }
+
+    fun performSystemAction(action: String): Boolean {
+        val code = when (action.lowercase()) {
+            "home" -> GLOBAL_ACTION_HOME
+            "back" -> GLOBAL_ACTION_BACK
+            "recents" -> GLOBAL_ACTION_RECENTS
+            "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
+            "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
+            "screenshot" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_TAKE_SCREENSHOT else return false
+            else -> return false
+        }
+        return performGlobalAction(code)
+    }
+
+    companion object {
+        @Volatile
+        private var instanceRef: WeakReference<JarvisAccessibilityService>? = null
+
+        fun getInstance(): JarvisAccessibilityService? = instanceRef?.get()
+    }
+}

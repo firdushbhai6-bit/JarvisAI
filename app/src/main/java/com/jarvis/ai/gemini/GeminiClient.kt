@@ -1,0 +1,273 @@
+package com.jarvis.ai.gemini
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class GeminiClient {
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val baseUrl = "https://generativelanguage.googleapis.com/v1beta"
+
+    suspend fun fetchAvailableModels(apiKey: String): Result<List<GeminiModelInfo>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                require(apiKey.isNotBlank()) { "Gemini API key is empty." }
+                val request = Request.Builder()
+                    .url("$baseUrl/models?key=$apiKey")
+                    .get()
+                    .build()
+
+                http.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException(parseApiError(response.code, body))
+                    }
+                    val root = JSONObject(body)
+                    val modelsArray = root.optJSONArray("models") ?: JSONArray()
+                    val result = mutableListOf<GeminiModelInfo>()
+                    for (i in 0 until modelsArray.length()) {
+                        val item = modelsArray.getJSONObject(i)
+                        val methods = item.optJSONArray("supportedGenerationMethods") ?: JSONArray()
+                        var supportsGenerate = false
+                        for (m in 0 until methods.length()) {
+                            if (methods.optString(m) == "generateContent") {
+                                supportsGenerate = true
+                                break
+                            }
+                        }
+                        if (supportsGenerate) {
+                            val rawName = item.optString("name").removePrefix("models/")
+                            if (rawName.contains("gemini", ignoreCase = true)) {
+                                result.add(
+                                    GeminiModelInfo(
+                                        name = rawName,
+                                        displayName = item.optString("displayName", rawName),
+                                        description = item.optString("description", "")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    result.sortedByDescending { it.name }
+                }
+            }
+        }
+
+    suspend fun testConnection(apiKey: String, model: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                require(apiKey.isNotBlank()) { "Please enter your Gemini API key first." }
+                val payload = JSONObject().apply {
+                    put("contents", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", "Reply with: JARVIS ONLINE")))
+                    }))
+                    put("generationConfig", JSONObject().put("maxOutputTokens", 32))
+                }
+                val respJson = postGenerateContent(apiKey, model, payload)
+                extractText(respJson).ifBlank { "Connection successful." }
+            }
+        }
+
+    suspend fun generateWithTools(
+        apiKey: String,
+        model: String,
+        systemInstruction: String,
+        history: List<GeminiChatTurn>,
+        userMessage: String,
+        temperature: Float = 0.7f,
+        screenSnapshotBase64: String? = null,
+        isCancelled: () -> Boolean = { false },
+        onStatus: (String) -> Unit = {},
+        executeTool: suspend (GeminiToolCall) -> ToolExecutionResult
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(apiKey.isNotBlank()) {
+                "Gemini API key is not configured. Please add your key in Settings."
+            }
+
+            val contents = JSONArray()
+            history.takeLast(14).forEach { turn ->
+                contents.put(JSONObject().apply {
+                    put("role", turn.role)
+                    put("parts", JSONArray().put(JSONObject().put("text", turn.text)))
+                })
+            }
+
+            val userParts = JSONArray().apply {
+                put(JSONObject().put("text", userMessage))
+                if (!screenSnapshotBase64.isNullOrBlank()) {
+                    put(JSONObject().apply {
+                        put("inlineData", JSONObject().apply {
+                            put("mimeType", "image/jpeg")
+                            put("data", screenSnapshotBase64)
+                        })
+                    })
+                }
+            }
+            contents.put(JSONObject().apply {
+                put("role", "user")
+                put("parts", userParts)
+            })
+
+            val tools = JSONArray().put(
+                JSONObject().put("functionDeclarations", GeminiToolSchema.buildFunctionDeclarations())
+            )
+
+            var finalReply = ""
+            for (step in 0 until 6) {
+                if (isCancelled()) {
+                    throw InterruptedException("Cancelled by user speech interruption.")
+                }
+
+                val payload = JSONObject().apply {
+                    put("systemInstruction", JSONObject().apply {
+                        put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
+                    })
+                    put("contents", contents)
+                    put("tools", tools)
+                    put("generationConfig", JSONObject().apply {
+                        put("temperature", temperature.toDouble())
+                        put("maxOutputTokens", 1024)
+                    })
+                }
+
+                val responseJson = postGenerateContent(apiKey, model, payload)
+                if (isCancelled()) {
+                    throw InterruptedException("Cancelled by user speech interruption.")
+                }
+
+                val candidate = responseJson.optJSONArray("candidates")?.optJSONObject(0)
+                    ?: throw IllegalStateException("Gemini returned no candidates.")
+                val modelContent = candidate.optJSONObject("content")
+                    ?: throw IllegalStateException("Gemini returned empty content.")
+                contents.put(modelContent)
+
+                val parts = modelContent.optJSONArray("parts") ?: JSONArray()
+                val functionCalls = mutableListOf<GeminiToolCall>()
+                val textChunks = mutableListOf<String>()
+
+                for (i in 0 until parts.length()) {
+                    val part = parts.getJSONObject(i)
+                    if (part.has("functionCall")) {
+                        val fc = part.getJSONObject("functionCall")
+                        functionCalls.add(
+                            GeminiToolCall(
+                                name = fc.getString("name"),
+                                args = fc.optJSONObject("args") ?: JSONObject()
+                            )
+                        )
+                    } else if (part.has("text")) {
+                        textChunks.add(part.getString("text"))
+                    }
+                }
+
+                if (functionCalls.isEmpty()) {
+                    finalReply = textChunks.joinToString("\n").trim()
+                    break
+                }
+
+                val functionResponseParts = JSONArray()
+                for (call in functionCalls) {
+                    if (isCancelled()) {
+                        throw InterruptedException("Cancelled by user speech interruption.")
+                    }
+                    onStatus("Executing ${call.name}...")
+                    val toolResult = executeTool(call)
+                    functionResponseParts.put(JSONObject().apply {
+                        put("functionResponse", JSONObject().apply {
+                            put("name", call.name)
+                            put("response", toolResult.toJson())
+                        })
+                    })
+                }
+
+                contents.put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", functionResponseParts)
+                })
+            }
+
+            finalReply.ifBlank { "Task completed, sir." }
+        }
+    }
+
+    suspend fun generateWithSearchGrounding(
+        apiKey: String,
+        model: String,
+        prompt: String,
+        temperature: Float = 0.4f
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(apiKey.isNotBlank()) { "Gemini API key is not configured." }
+            val payload = JSONObject().apply {
+                put("contents", JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                }))
+                put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", temperature.toDouble())
+                    put("maxOutputTokens", 2048)
+                })
+            }
+            val resp = postGenerateContent(apiKey, model, payload)
+            extractText(resp).ifBlank { "No grounded answer returned." }
+        }
+    }
+
+    private fun postGenerateContent(apiKey: String, model: String, payload: JSONObject): JSONObject {
+        val cleanModel = model.removePrefix("models/").ifBlank { "gemini-2.5-flash" }
+        val request = Request.Builder()
+            .url("$baseUrl/models/$cleanModel:generateContent?key=$apiKey")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        http.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException(parseApiError(response.code, body))
+            }
+            return JSONObject(body)
+        }
+    }
+
+    private fun extractText(resp: JSONObject): String {
+        val parts = resp.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts") ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val t = parts.optJSONObject(i)?.optString("text").orEmpty()
+            if (t.isNotBlank()) sb.append(t)
+        }
+        return sb.toString().trim()
+    }
+
+    private fun parseApiError(code: Int, body: String): String {
+        val msg = runCatching {
+            JSONObject(body).optJSONObject("error")?.optString("message")
+        }.getOrNull().orEmpty()
+        return when (code) {
+            400 -> "Bad request (400): $msg"
+            401, 403 -> "Invalid or unauthorized Gemini API key ($code): $msg"
+            404 -> "Selected Gemini model not found ($code): $msg"
+            429 -> "Gemini API quota/rate limit exceeded (429): $msg"
+            else -> "Gemini API error ($code): ${msg.ifBlank { body.take(200) }}"
+        }
+    }
+}

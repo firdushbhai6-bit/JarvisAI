@@ -1,0 +1,307 @@
+package com.jarvis.ai.gemini
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+object GeminiToolSchema {
+
+    fun buildFunctionDeclarations(): JSONArray {
+        val declarations = JSONArray()
+
+        declarations.put(
+            fn(
+                name = "open_app",
+                description = "Open an installed Android application by its name (e.g., YouTube, WhatsApp, Instagram, Chrome, Termux, Settings, Camera, Gallery).",
+                props = mapOf(
+                    "app_name" to prop("string", "Spoken or display name of the application to open.")
+                ),
+                required = listOf("app_name")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "search_installed_apps",
+                description = "Search installed Android apps matching a query.",
+                props = mapOf(
+                    "query" to prop("string", "Partial app name to search for.")
+                ),
+                required = listOf("query")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "make_call",
+                description = "Directly initiate a phone call to a contact by name or phone number. Uses CALL_PHONE directly if unambiguous.",
+                props = mapOf(
+                    "contact_name" to prop("string", "Contact name (e.g. Rahul, Papa) or phone number.")
+                ),
+                required = listOf("contact_name")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "find_contact",
+                description = "Look up saved contacts by name and return matching names and phone numbers.",
+                props = mapOf(
+                    "query" to prop("string", "Contact name or alias to search.")
+                ),
+                required = listOf("query")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "flashlight_control",
+                description = "Turn the device camera flashlight ON or OFF.",
+                props = mapOf(
+                    "state" to prop("boolean", "true to turn on, false to turn off.")
+                ),
+                required = listOf("state")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "set_volume",
+                description = "Set device audio volume percentage for media, ring, alarm, or call.",
+                props = mapOf(
+                    "stream" to prop("string", "One of: media, ring, alarm, notification, call"),
+                    "level_percent" to prop("integer", "Volume level from 0 to 100.")
+                ),
+                required = listOf("stream", "level_percent")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "set_brightness",
+                description = "Set screen brightness percentage (0-100) if WRITE_SETTINGS permission is granted, or open display settings.",
+                props = mapOf(
+                    "level_percent" to prop("integer", "Brightness level from 0 to 100.")
+                ),
+                required = listOf("level_percent")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "set_dnd",
+                description = "Enable or disable Do Not Disturb mode if Notification Policy Access is granted.",
+                props = mapOf(
+                    "enabled" to prop("boolean", "true to enable DND, false to disable.")
+                ),
+                required = listOf("enabled")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "open_system_settings",
+                description = "Open a specific Android system settings panel or page.",
+                props = mapOf(
+                    "panel" to prop(
+                        "string",
+                        "One of: wifi, bluetooth, mobile_network, location, airplane, battery_saver, display, sound, accessibility, overlay, quick_settings, main"
+                    )
+                ),
+                required = listOf("panel")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "get_battery_status",
+                description = "Get current battery percentage, charging status, temperature, and health.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "take_screenshot",
+                description = "Capture a screenshot using AccessibilityService.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "navigate_system",
+                description = "Perform global Android navigation: home, back, recents, notifications, or quick_settings.",
+                props = mapOf(
+                    "action" to prop("string", "One of: home, back, recents, notifications, quick_settings")
+                ),
+                required = listOf("action")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "read_screen",
+                description = "Inspect the current Android home screen or active app UI elements, visible text, buttons, and input fields.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "set_screen_awareness",
+                description = "Control JARVIS screen awareness mode: off, on_demand, or continuous.",
+                props = mapOf(
+                    "mode" to prop("string", "One of: off, on_demand, continuous")
+                ),
+                required = listOf("mode")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "click_ui_element",
+                description = "Tap a visible button, menu item, or UI element on the current screen by its text or content description.",
+                props = mapOf(
+                    "label" to prop("string", "Visible text or description of the UI element to tap.")
+                ),
+                required = listOf("label")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "scroll_screen",
+                description = "Scroll the current screen in the given direction.",
+                props = mapOf(
+                    "direction" to prop("string", "One of: down, up, left, right")
+                ),
+                required = listOf("direction")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "type_text",
+                description = "Type or dictate text into the currently focused or visible editable input field. Never auto-submit unless submit=true is explicitly requested by the user.",
+                props = mapOf(
+                    "text" to prop("string", "The exact text to enter into the input field."),
+                    "submit" to prop("boolean", "Whether to press search/send/enter after typing. Default false."),
+                    "append" to prop("boolean", "If true, append to existing text instead of replacing it. Default false.")
+                ),
+                required = listOf("text")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "run_termux_command",
+                description = "Execute a safe, validated shell command in Termux via RUN_COMMAND (e.g., python3, ls, mkdir, pip list, node). Destructive commands are blocked.",
+                props = mapOf(
+                    "command" to prop("string", "Shell command to run inside Termux."),
+                    "workdir" to prop("string", "Optional working directory inside Termux, e.g. /data/data/com.termux/files/home")
+                ),
+                required = listOf("command")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "write_termux_file",
+                description = "Create or write a code/text file inside Termux home directory.",
+                props = mapOf(
+                    "relative_path" to prop("string", "Relative path under Termux home, e.g. projects/bot/main.py"),
+                    "content" to prop("string", "File contents to write.")
+                ),
+                required = listOf("relative_path", "content")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "search_web",
+                description = "Search the internet for up-to-date information, news, weather, AI tools, or research topics.",
+                props = mapOf(
+                    "query" to prop("string", "Search query.")
+                ),
+                required = listOf("query")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "fetch_webpage",
+                description = "Fetch and extract readable text content from a webpage URL for summarization and comparison.",
+                props = mapOf(
+                    "url" to prop("string", "Full https:// URL to read.")
+                ),
+                required = listOf("url")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "open_url",
+                description = "Open a URL in the Android browser or YouTube app.",
+                props = mapOf(
+                    "url" to prop("string", "Full URL to open.")
+                ),
+                required = listOf("url")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "save_memory",
+                description = "Save a useful user preference, contact alias, or personal fact to persistent memory. Never store passwords or API keys.",
+                props = mapOf(
+                    "fact" to prop("string", "Fact or preference to remember."),
+                    "category" to prop("string", "One of: preference, context, contact_alias, general")
+                ),
+                required = listOf("fact", "category")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "recall_memories",
+                description = "Search stored persistent memories for relevant user preferences or past context.",
+                props = mapOf(
+                    "query" to prop("string", "Keyword to search in memory.")
+                ),
+                required = listOf("query")
+            )
+        )
+
+        return declarations
+    }
+
+    private fun prop(type: String, description: String): JSONObject = JSONObject().apply {
+        put("type", type)
+        put("description", description)
+    }
+
+    private fun fn(
+        name: String,
+        description: String,
+        props: Map<String, JSONObject>,
+        required: List<String>
+    ): JSONObject {
+        val properties = JSONObject()
+        props.forEach { (k, v) -> properties.put(k, v) }
+        val params = JSONObject().apply {
+            put("type", "object")
+            put("properties", properties)
+            if (required.isNotEmpty()) {
+                put("required", JSONArray(required))
+            }
+        }
+        return JSONObject().apply {
+            put("name", name)
+            put("description", description)
+            put("parameters", params)
+        }
+    }
+}

@@ -1,0 +1,242 @@
+package com.jarvis.ai.automation
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import com.jarvis.ai.accessibility.JarvisAccessibilityService
+import com.jarvis.ai.accessibility.ScreenContextHolder
+import com.jarvis.ai.data.db.JarvisDao
+import com.jarvis.ai.data.db.MemoryFactEntity
+import com.jarvis.ai.data.security.ScreenAwarenessMode
+import com.jarvis.ai.data.security.SecureConfigStore
+import com.jarvis.ai.gemini.GeminiToolCall
+import com.jarvis.ai.gemini.ToolExecutionResult
+import com.jarvis.ai.service.ScreenCaptureConsentActivity
+import org.json.JSONArray
+
+class JarvisActionEngine(
+    private val context: Context,
+    private val configStore: SecureConfigStore,
+    private val dao: JarvisDao,
+    private val appLauncher: AppLauncher,
+    private val contactsCaller: ContactsCaller,
+    private val hardwareController: HardwareController,
+    private val termuxController: TermuxController,
+    private val researchEngine: ResearchEngine
+) {
+
+    suspend fun execute(call: GeminiToolCall): ToolExecutionResult {
+        val args = call.args
+        return when (call.name) {
+            "open_app" -> {
+                val appName = args.optString("app_name")
+                if (appName.isBlank()) ToolExecutionResult(false, "app_name is required.")
+                else appLauncher.openApp(appName)
+            }
+
+            "search_installed_apps" -> {
+                val query = args.optString("query")
+                val matches = appLauncher.searchApps(query).take(15)
+                if (matches.isEmpty()) {
+                    ToolExecutionResult(false, "No installed apps matched '$query'.")
+                } else {
+                    ToolExecutionResult(
+                        true,
+                        "Found ${matches.size} apps: ${matches.joinToString(", ") { it.appName }}."
+                    )
+                }
+            }
+
+            "make_call" -> {
+                val contact = args.optString("contact_name")
+                if (contact.isBlank()) ToolExecutionResult(false, "contact_name is required.")
+                else contactsCaller.makeDirectCall(contact)
+            }
+
+            "find_contact" -> {
+                val query = args.optString("query")
+                val (matches, err) = contactsCaller.findContacts(query)
+                if (err != null) ToolExecutionResult(false, err)
+                else if (matches.isEmpty()) ToolExecutionResult(false, "No contacts found matching '$query'.")
+                else ToolExecutionResult(
+                    true,
+                    "Contacts found: ${matches.take(8).joinToString("; ") { "${it.name}: ${it.phoneNumber}" }}"
+                )
+            }
+
+            "flashlight_control" -> hardwareController.setFlashlight(args.optBoolean("state", true))
+
+            "set_volume" -> hardwareController.setVolume(
+                stream = args.optString("stream", "media"),
+                levelPercent = args.optInt("level_percent", 50)
+            )
+
+            "set_brightness" -> hardwareController.setBrightness(args.optInt("level_percent", 60))
+
+            "set_dnd" -> hardwareController.setDoNotDisturb(args.optBoolean("enabled", true))
+
+            "open_system_settings" -> hardwareController.openSettingsPanel(args.optString("panel", "main"))
+
+            "get_battery_status" -> hardwareController.getBatteryStatus()
+
+            "take_screenshot" -> {
+                val acc = JarvisAccessibilityService.getInstance()
+                    ?: return ToolExecutionResult(
+                        false,
+                        "Accessibility Service is not enabled. Enable JARVIS AI in Android Accessibility Settings to capture screenshots."
+                    )
+                val ok = acc.performSystemAction("screenshot")
+                ToolExecutionResult(ok, if (ok) "Screenshot captured." else "Screenshot failed or unsupported on this Android version.")
+            }
+
+            "navigate_system" -> {
+                val action = args.optString("action", "home")
+                if (action == "home") {
+                    val acc = JarvisAccessibilityService.getInstance()
+                    if (acc != null && acc.performSystemAction("home")) {
+                        return ToolExecutionResult(true, "Navigated to home screen.")
+                    }
+                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_HOME)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(homeIntent)
+                    return ToolExecutionResult(true, "Navigated to home screen.")
+                }
+                val acc = JarvisAccessibilityService.getInstance()
+                    ?: return ToolExecutionResult(false, "Accessibility Service is required for '$action' navigation.")
+                val ok = acc.performSystemAction(action)
+                ToolExecutionResult(ok, if (ok) "Performed $action." else "Failed to perform $action.")
+            }
+
+            "read_screen" -> {
+                val acc = JarvisAccessibilityService.getInstance()
+                    ?: return ToolExecutionResult(
+                        false,
+                        "Accessibility Service is not enabled. Please enable JARVIS AI in Accessibility Settings so I can read the screen."
+                    )
+                val snap = acc.captureSnapshot()
+                ToolExecutionResult(true, snap.toPromptContext())
+            }
+
+            "set_screen_awareness" -> {
+                val rawMode = args.optString("mode", "off").lowercase()
+                val mode = when (rawMode) {
+                    "continuous" -> ScreenAwarenessMode.CONTINUOUS
+                    "on_demand" -> ScreenAwarenessMode.ON_DEMAND
+                    else -> ScreenAwarenessMode.OFF
+                }
+                configStore.screenAwarenessMode = mode
+                ScreenContextHolder.setAwarenessMode(mode)
+
+                if (mode != ScreenAwarenessMode.OFF && !ScreenContextHolder.isMediaProjectionActive.value) {
+                    val consentIntent = Intent(context, ScreenCaptureConsentActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(consentIntent)
+                }
+                ToolExecutionResult(
+                    true,
+                    "Screen awareness mode set to ${mode.label}."
+                )
+            }
+
+            "click_ui_element" -> {
+                val label = args.optString("label")
+                val acc = JarvisAccessibilityService.getInstance()
+                    ?: return ToolExecutionResult(false, "Accessibility Service is not enabled.")
+                val ok = acc.clickByLabel(label)
+                ToolExecutionResult(
+                    ok,
+                    if (ok) "Clicked '$label'." else "Could not find clickable element matching '$label' on the current screen."
+                )
+            }
+
+            "scroll_screen" -> {
+                val dir = args.optString("direction", "down")
+                val acc = JarvisAccessibilityService.getInstance()
+                    ?: return ToolExecutionResult(false, "Accessibility Service is not enabled.")
+                val ok = acc.scrollScreen(dir)
+                ToolExecutionResult(ok, if (ok) "Scrolled $dir." else "No scrollable view found on current screen.")
+            }
+
+            "type_text" -> {
+                val text = args.optString("text")
+                val submit = args.optBoolean("submit", false)
+                val append = args.optBoolean("append", false)
+                val acc = JarvisAccessibilityService.getInstance()
+                    ?: return ToolExecutionResult(false, "Accessibility Service is not enabled.")
+                val (ok, msg) = acc.typeText(text, submit, append)
+                ToolExecutionResult(ok, msg)
+            }
+
+            "run_termux_command" -> termuxController.runCommand(
+                command = args.optString("command"),
+                workdir = args.optString("workdir").takeIf { it.isNotBlank() }
+            )
+
+            "write_termux_file" -> termuxController.writeFile(
+                relativePath = args.optString("relative_path"),
+                content = args.optString("content")
+            )
+
+            "search_web" -> {
+                val query = args.optString("query")
+                val res = researchEngine.searchWeb(query)
+                res.fold(
+                    onSuccess = { list ->
+                        if (list.isEmpty()) ToolExecutionResult(false, "No web results found for '$query'.")
+                        else {
+                            val formatted = list.joinToString("\n") { "- ${it.title} (${it.url}): ${it.snippet}" }
+                            ToolExecutionResult(true, formatted)
+                        }
+                    },
+                    onFailure = { ToolExecutionResult(false, "Web search failed: ${it.message}") }
+                )
+            }
+
+            "fetch_webpage" -> {
+                val url = args.optString("url")
+                researchEngine.fetchWebpageText(url).fold(
+                    onSuccess = { ToolExecutionResult(true, it) },
+                    onFailure = { ToolExecutionResult(false, "Failed to fetch webpage: ${it.message}") }
+                )
+            }
+
+            "open_url" -> {
+                val url = args.optString("url")
+                val safeUrl = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                ToolExecutionResult(true, "Opened $safeUrl.")
+            }
+
+            "save_memory" -> {
+                val fact = args.optString("fact").trim()
+                val category = args.optString("category", "general").trim()
+                if (fact.isBlank()) {
+                    ToolExecutionResult(false, "Fact cannot be empty.")
+                } else if (fact.contains("AIza", ignoreCase = false) || fact.contains("password", ignoreCase = true)) {
+                    ToolExecutionResult(false, "Refused to store sensitive credentials or API keys in memory.")
+                } else {
+                    dao.insertMemory(MemoryFactEntity(category = category, fact = fact))
+                    ToolExecutionResult(true, "Saved to memory: $fact")
+                }
+            }
+
+            "recall_memories" -> {
+                val query = args.optString("query")
+                val list = if (query.isBlank()) dao.getRecentMemories(10) else dao.searchMemories(query)
+                if (list.isEmpty()) ToolExecutionResult(true, "No matching memories found.")
+                else ToolExecutionResult(
+                    true,
+                    list.joinToString("\n") { "[${it.category}] ${it.fact}" }
+                )
+            }
+
+            else -> ToolExecutionResult(false, "Unknown tool: ${call.name}")
+        }
+    }
+}

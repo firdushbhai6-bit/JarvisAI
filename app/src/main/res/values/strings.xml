@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">JARVIS AI</string>
+    <string name="accessibility_service_label">JARVIS AI Screen &amp; App Operator</string>
+    <string name="accessibility_service_description">Allows JARVIS AI to read visible screen elements, understand your active app or home screen, tap buttons, scroll, and dictate text into input fields on your command.</string>
+</resources>
