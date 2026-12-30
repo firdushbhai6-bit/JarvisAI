@@ -7,6 +7,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -47,7 +52,7 @@ class JarvisFloatingService : Service() {
     private var expandedPanel: LinearLayout? = null
     private var isExpanded = false
 
-    private var bubbleLabel: TextView? = null
+    private var bubbleLabel: ArcReactorView? = null
     private var statusText: TextView? = null
     private var responseText: TextView? = null
     private var micButton: Button? = null
@@ -113,18 +118,9 @@ class JarvisFloatingService : Service() {
             orientation = LinearLayout.VERTICAL
         }
 
-        val bubble = TextView(this).apply {
-            text = "J"
-            textSize = 20f
-            setTextColor(Color.parseColor("#00E5FF"))
-            gravity = Gravity.CENTER
-            val sizePx = (58 * resources.displayMetrics.density).toInt()
+        val bubble = ArcReactorView(this).apply {
+            val sizePx = (64 * resources.displayMetrics.density).toInt()
             layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#E6050A14"))
-                setStroke(4, Color.parseColor("#00E5FF"))
-            }
         }
         bubbleLabel = bubble
 
@@ -312,10 +308,7 @@ class JarvisFloatingService : Service() {
                 statusText?.text = status
                 responseText?.text = resp
                 micButton?.text = if (app.voiceEngine.isBackgroundLoopActive.value || app.voiceEngine.isListening.value) "Mute" else "Listen"
-                (bubbleLabel?.background as? GradientDrawable)?.setStroke(
-                    5,
-                    if (active) Color.parseColor("#FFB300") else Color.parseColor("#00E5FF")
-                )
+                bubbleLabel?.setActive(active)
                 updateNotification(status)
             }
         }
@@ -376,5 +369,122 @@ class JarvisFloatingService : Service() {
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+    }
+}
+
+
+/** Compact animated JARVIS Arc Reactor floating icon. */
+private class ArcReactorView(context: android.content.Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bounds = RectF()
+    private var active = false
+
+    fun setActive(value: Boolean) {
+        if (active != value) {
+            active = value
+            invalidate()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val cx = w / 2f
+        val cy = h / 2f
+        val r = minOf(w, h) * 0.46f
+        val time = android.os.SystemClock.uptimeMillis()
+
+        canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, cy, r,
+                intArrayOf(
+                    Color.argb(75, 0, 229, 255),
+                    Color.argb(35, 0, 100, 255),
+                    Color.TRANSPARENT
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // Dark metallic outer shell
+        paint.shader = null
+        paint.style = Paint.Style.FILL
+        paint.color = Color.rgb(8, 18, 34)
+        canvas.drawCircle(cx, cy, r * 0.88f, paint)
+
+        // Outer neon ring
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = r * 0.075f
+        paint.color = if (active) Color.rgb(255, 179, 0)
+                      else Color.rgb(0, 229, 255)
+        paint.setShadowLayer(r * 0.16f, 0f, 0f, paint.color)
+        canvas.drawCircle(cx, cy, r * 0.82f, paint)
+        paint.clearShadowLayer()
+
+        // Rotating segmented cyan rings
+        canvas.save()
+        canvas.rotate((time % 12000L) * 0.03f, cx, cy)
+
+        bounds.set(cx - r * 0.69f, cy - r * 0.69f,
+                   cx + r * 0.69f, cy + r * 0.69f)
+        paint.strokeWidth = r * 0.09f
+        paint.strokeCap = Paint.Cap.SQUARE
+        paint.color = Color.rgb(0, 190, 255)
+
+        for (i in 0 until 8) {
+            canvas.drawArc(bounds, i * 45f + 5f, 27f, false, paint)
+        }
+        canvas.restore()
+
+        // Inner silver-blue ring
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeWidth = r * 0.045f
+        paint.color = Color.rgb(125, 190, 215)
+        canvas.drawCircle(cx, cy, r * 0.48f, paint)
+
+        // Small rotating energy markers
+        canvas.save()
+        canvas.rotate((time % 7000L) * -0.052f, cx, cy)
+        paint.strokeWidth = r * 0.055f
+        paint.color = Color.rgb(0, 235, 255)
+        for (i in 0 until 12) {
+            val angle = Math.toRadians((i * 30).toDouble())
+            val inner = r * 0.55f
+            val outer = r * 0.64f
+            canvas.drawLine(
+                cx + kotlin.math.cos(angle).toFloat() * inner,
+                cy + kotlin.math.sin(angle).toFloat() * inner,
+                cx + kotlin.math.cos(angle).toFloat() * outer,
+                cy + kotlin.math.sin(angle).toFloat() * outer,
+                paint
+            )
+        }
+        canvas.restore()
+
+        // Bright electric-blue energy core
+        paint.style = Paint.Style.FILL
+        paint.shader = RadialGradient(
+            cx - r * 0.12f, cy - r * 0.12f, r * 0.48f,
+            intArrayOf(
+                Color.WHITE,
+                Color.rgb(90, 235, 255),
+                Color.rgb(0, 145, 255),
+                Color.rgb(0, 45, 115)
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, r * 0.34f, paint)
+        paint.shader = null
+
+        // Central white energy point
+        paint.color = Color.WHITE
+        canvas.drawCircle(cx, cy, r * 0.075f, paint)
+
+        // Gentle continuous animation
+        postInvalidateDelayed(33L)
     }
 }
