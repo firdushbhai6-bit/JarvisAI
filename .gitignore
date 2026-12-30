@@ -11,4 +11,3 @@
 *.jks
 *.keystore
 !app/keystore/debug.keystore
-!app/keystore/jarvis-release.jks

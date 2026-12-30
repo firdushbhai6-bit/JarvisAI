@@ -13,8 +13,8 @@ android {
         applicationId = "com.jarvis.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = providers.gradleProperty("jarvisVersionCode").orElse("1001").get().toInt()
+        versionName = providers.gradleProperty("jarvisVersionName").orElse("2.0.0").get()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -25,12 +25,17 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystoreFile = file("keystore/jarvis-release.jks")
+            val keystoreFile = file("keystore/jarvis-lifetime.jks")
             if (keystoreFile.exists()) {
+                val storePass = System.getenv("JARVIS_STORE_PASSWORD")
+                val keyPass = System.getenv("JARVIS_KEY_PASSWORD")
+                require(!storePass.isNullOrBlank()) { "JARVIS_STORE_PASSWORD secret is missing" }
+                require(!keyPass.isNullOrBlank()) { "JARVIS_KEY_PASSWORD secret is missing" }
+
                 storeFile = keystoreFile
-                storePassword = System.getenv("JARVIS_STORE_PASSWORD") ?: "jarvis2026"
-                keyAlias = System.getenv("JARVIS_KEY_ALIAS") ?: "jarvis_key"
-                keyPassword = System.getenv("JARVIS_KEY_PASSWORD") ?: "jarvis2026"
+                storePassword = storePass
+                keyAlias = "jarvis_key"
+                keyPassword = keyPass
             }
         }
     }
