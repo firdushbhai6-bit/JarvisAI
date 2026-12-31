@@ -517,4 +517,44 @@ class ConfirmationGateTest {
         )
     }
 
+
+    // ---- Gmail: sending always needs spoken approval of the stored draft ----
+
+    @Test
+    fun `gmail send is spoken-gated even for explicit send commands`() {
+        val send = call("gmail_send_reply", """{"draft_id":"abc123"}""")
+        // Even a direct "send this reply" command never sends directly:
+        // the stored draft is read back and approval is asked first.
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(send, "यह जवाब भेज दो")
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(send, "send this reply now")
+        )
+        assertTrue(ConfirmationGate.requiresConfirmation(send))
+        assertTrue(ConfirmationGate.summarize(send).contains("Gmail"))
+        for (persona in PersonaId.values()) {
+            assertTrue(
+                gate().authorize(send, persona, "यह जवाब भेज दो")
+                    is ConfirmationGate.Authorization.Blocked
+            )
+        }
+    }
+
+    @Test
+    fun `gmail draft preparation itself is not gated`() {
+        // Preparing a draft sends nothing, so it runs directly; only the
+        // send step needs approval.
+        val prep = call(
+            "gmail_prepare_reply",
+            """{"message_id":"m1","reply_text":"धन्यवाद, कल बात करते हैं"}"""
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(prep, "इसका जवाब तैयार करो")
+        )
+    }
+
 }

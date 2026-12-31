@@ -242,6 +242,45 @@ fun SettingsScreen(
             )
         }
 
+        // Gmail Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(JarvisCard, RoundedCornerShape(12.dp))
+                .border(1.dp, JarvisCyan.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("GMAIL", color = JarvisCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            val gmailState by vm.gmailState.collectAsState()
+            Text(
+                when (gmailState.connection) {
+                    com.jarvis.ai.gmail.GmailConnectionState.NOT_CONFIGURED ->
+                        "Gmail OAuth client ID इस build में configured नहीं है — connect के लिए developer को google_oauth_client_id सेट करना होगा।"
+                    com.jarvis.ai.gmail.GmailConnectionState.DISCONNECTED ->
+                        "Gmail connected नहीं है। Connect दबाकर Google login करें।"
+                    com.jarvis.ai.gmail.GmailConnectionState.CONNECTED ->
+                        "Connected: ${gmailState.accountEmail ?: "account"}"
+                },
+                color = JarvisText, fontSize = 13.sp
+            )
+            gmailState.message?.let {
+                Text(it, color = JarvisAmber, fontSize = 12.sp)
+            }
+            Text(
+                "JARVIS/MAYA emails पढ़ सकते हैं और reply draft तैयार कर सकते हैं — लेकिन reply तभी भेजा जाएगा जब आप बोलकर approval देंगे। Gmail password ऐप में कभी store नहीं होता; tokens encrypted रहते हैं।",
+                color = JarvisMuted, fontSize = 12.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { vm.connectGmail(context) }) {
+                    Text("Connect Gmail", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { vm.disconnectGmail() }) {
+                    Text("Disconnect", fontSize = 12.sp)
+                }
+            }
+        }
+
         // Voice & Barge-in Card
         Column(
             modifier = Modifier

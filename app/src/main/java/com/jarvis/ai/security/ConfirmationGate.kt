@@ -184,6 +184,11 @@ class ConfirmationGate(
             // Gated only when submit=true (see requiresConfirmation); typing
             // without submitting is visible/reversible in the focused field.
             "type_text",
+            // gmail_send_reply: sending email ALWAYS needs the user's
+            // spoken approval of the exact stored draft (see classify);
+            // listed here so the execution layer gates it even if classify
+            // behaviour ever changes.
+            "gmail_send_reply",
             // run_termux_command: JarvisActionEngine consults
             // TermuxCommandPolicy first — Allowed (safe read-only) commands
             // never reach authorize(); RequiresConfirmation ones do.
@@ -244,6 +249,8 @@ class ConfirmationGate(
                     "Tap the UI element '${args.optString("label")}' on the current screen"
                 "type_text" ->
                     "Type and SUBMIT this text: '${args.optString("text").take(90)}'"
+                "gmail_send_reply" ->
+                    "Send prepared Gmail reply (draft ${args.optString("draft_id").take(8)})"
                 else -> "${call.name}: ${args.toString().take(140)}"
             }
         }
@@ -321,6 +328,12 @@ class ConfirmationGate(
                 }
             }
             if (call.name == "write_termux_file") return GateDecision.SPOKEN_CONFIRM
+            // Email sending is NEVER direct: even an explicit "भेज दो"
+            // command only reaches the spoken-approval prompt, which reads
+            // the exact stored draft back. The approval itself arrives via
+            // the trusted pending-confirmation path, never from email or
+            // model content.
+            if (call.name == "gmail_send_reply") return GateDecision.SPOKEN_CONFIRM
             if (!requiresConfirmation(call)) return GateDecision.DIRECT
             return when {
                 userCommandAuthorizes(call, userCommandText) -> GateDecision.DIRECT

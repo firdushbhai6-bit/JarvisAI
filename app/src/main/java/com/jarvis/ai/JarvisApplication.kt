@@ -14,6 +14,7 @@ import com.jarvis.ai.automation.TermuxController
 import com.jarvis.ai.data.db.JarvisDatabase
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiClient
+import com.jarvis.ai.gmail.GmailManager
 import com.jarvis.ai.persona.PersonaManager
 import com.jarvis.ai.security.ConfirmationGate
 import com.jarvis.ai.voice.JarvisVoiceEngine
@@ -49,6 +50,8 @@ class JarvisApplication : Application() {
         private set
     lateinit var personaManager: PersonaManager
         private set
+    lateinit var gmailManager: GmailManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -65,6 +68,7 @@ class JarvisApplication : Application() {
         val personaProvider = { personaManager.current }
         // ONE shared confirmation gate for both personas (P0-1).
         val confirmationGate = ConfirmationGate()
+        gmailManager = GmailManager(this)
 
         geminiClient = GeminiClient()
         appLauncher = AppLauncher(this, dao, personaProvider)
@@ -83,7 +87,8 @@ class JarvisApplication : Application() {
             researchEngine = researchEngine,
             reminderScheduler = ReminderScheduler(this),
             personaProvider = personaProvider,
-            confirmationGate = confirmationGate
+            confirmationGate = confirmationGate,
+            gmailManager = gmailManager
         )
         voiceEngine = JarvisVoiceEngine(this, configStore, appScope, personaProvider)
         brain = JarvisBrain(
@@ -94,7 +99,8 @@ class JarvisApplication : Application() {
             voiceEngine = voiceEngine,
             scope = appScope,
             personaManager = personaManager,
-            confirmationGate = confirmationGate
+            confirmationGate = confirmationGate,
+            gmailManager = gmailManager
         )
     }
 
@@ -117,11 +123,20 @@ class JarvisApplication : Application() {
             }
             nm.createNotificationChannel(hudChannel)
             nm.createNotificationChannel(screenChannel)
+            val gmailChannel = NotificationChannel(
+                CHANNEL_GMAIL,
+                "Gmail Alerts",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "New Gmail arrivals found by JARVIS read-only check. Nothing is ever sent automatically."
+            }
+            nm.createNotificationChannel(gmailChannel)
         }
     }
 
     companion object {
         const val CHANNEL_FLOATING_HUD = "jarvis_floating_hud"
         const val CHANNEL_SCREEN_CAPTURE = "jarvis_screen_capture"
+        const val CHANNEL_GMAIL = "jarvis_gmail"
     }
 }

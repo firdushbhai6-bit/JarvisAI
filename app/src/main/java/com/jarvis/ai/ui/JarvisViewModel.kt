@@ -98,6 +98,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun confirmPendingAction() = app.brain.confirmPendingAction()
     fun cancelPendingAction() = app.brain.cancelPendingAction()
 
+    val gmailState: StateFlow<com.jarvis.ai.gmail.GmailUiState> = app.gmailManager.state
+
+    fun connectGmail(context: android.content.Context) {
+        app.gmailManager.startConnect(context)
+    }
+
+    fun disconnectGmail() {
+        app.gmailManager.disconnect()
+    }
+
     /** Tap-switch from the UI: silent (no greeting), per UX spec. */
     fun switchPersona(persona: PersonaId) {
         app.personaManager.switchTo(persona)

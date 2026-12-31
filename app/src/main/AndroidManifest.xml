@@ -85,6 +85,20 @@
             </intent-filter>
         </activity>
 
+        <!-- Gmail OAuth redirect landing (PKCE authorization-code flow) -->
+        <activity
+            android:name=".gmail.GmailOAuthActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.JarvisAI.Transparent">
+            <intent-filter android:label="JARVIS Gmail connect">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.jarvis.ai" android:host="oauth2redirect" />
+            </intent-filter>
+        </activity>
+
         <!-- Transparent Trampoline Activity for MediaProjection Consent -->
         <activity
             android:name=".service.ScreenCaptureConsentActivity"

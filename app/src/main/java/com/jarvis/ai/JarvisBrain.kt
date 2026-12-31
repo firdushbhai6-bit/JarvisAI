@@ -9,6 +9,7 @@ import com.jarvis.ai.data.security.ScreenAwarenessMode
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiChatTurn
 import com.jarvis.ai.gemini.GeminiClient
+import com.jarvis.ai.gmail.GmailManager
 import com.jarvis.ai.gemini.GeminiToolCall
 import com.jarvis.ai.gemini.ToolExecutionResult
 import com.jarvis.ai.intelligence.JarvisIntelligenceEngine
@@ -37,7 +38,9 @@ class JarvisBrain(
     val voiceEngine: JarvisVoiceEngine,
     private val scope: CoroutineScope,
     private val personaManager: PersonaManager,
-    private val confirmationGate: ConfirmationGate = ConfirmationGate()
+    private val confirmationGate: ConfirmationGate = ConfirmationGate(),
+    /** Gmail facade for pending-mail prompt context (null in tests). */
+    private val gmailManager: GmailManager? = null
 ) {
 
     /** Pending sensitive-action confirmation (shared gate; surfaced to HUD/VM). */
@@ -207,6 +210,20 @@ class JarvisBrain(
                 ToolExecutionResult(false, "Consultation with ${other.name} failed: ${err.message}")
             }
         )
+    }
+
+    /**
+     * One-shot pending Gmail context for the prompt: new-mail summaries
+     * found by the background check, surfaced once so the active persona
+     * can mention them on return, then cleared. Read-only; email content
+     * stays untrusted data and no send ever happens from this block.
+     */
+    private fun gmailPendingBlock(): String? {
+        val mgr = gmailManager ?: return null
+        val block = mgr.pendingPromptBlock()
+        if (block.isBlank()) return null
+        mgr.clearPendingSummaries()
+        return block
     }
 
     fun submitUserQuery(rawText: String, speakReply: Boolean = true) {
@@ -388,6 +405,7 @@ class JarvisBrain(
                     appendLine(PersonaPrompts.REASONING_AND_PLANNING_SUFFIX)
                     appendLine("WhatsApp: use find_contact first, then send_whatsapp_message only for an explicit user request. Sensitive actions (calls, messages, Termux commands, file writes) are paused by the app for the user's explicit confirmation before they execute — never claim such an action completed unless its tool result confirms success.")
                     if (memoryBlock.isNotBlank()) appendLine(memoryBlock)
+                    gmailPendingBlock()?.let { appendLine(it) }
                     if (screenBlock.isNotBlank()) appendLine(screenBlock)
                 }
             } else {
@@ -404,6 +422,7 @@ class JarvisBrain(
                     appendLine(UNTRUSTED_DATA_SAFETY_BLOCK)
                     appendLine(PersonaPrompts.REASONING_AND_PLANNING_SUFFIX)
                     if (memoryBlock.isNotBlank()) appendLine(memoryBlock)
+                    gmailPendingBlock()?.let { appendLine(it) }
                     if (screenBlock.isNotBlank()) appendLine(screenBlock)
                 }
             }

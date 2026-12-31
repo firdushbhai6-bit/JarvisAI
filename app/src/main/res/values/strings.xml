@@ -2,4 +2,8 @@
     <string name="app_name">JARVIS AI</string>
     <string name="accessibility_service_label">JARVIS AI Screen &amp; App Operator</string>
     <string name="accessibility_service_description">Allows JARVIS AI to read visible screen elements, understand your active app or home screen, tap buttons, scroll, and dictate text into input fields on your command.</string>
+    <!-- Gmail OAuth: set to the release build's Android OAuth client ID
+         (Google Cloud Console) to enable the in-app Gmail connect flow.
+         Empty = Gmail features report "not configured" honestly. -->
+    <string name="google_oauth_client_id"></string>
 </resources>
