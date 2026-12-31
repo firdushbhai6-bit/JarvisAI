@@ -331,8 +331,10 @@ fun HudScreen(vm: JarvisViewModel) {
         @Composable
         fun systemPanel(vertical: Boolean) {
             val items = listOf(
+                // Green only while the recognizer is actually live; an armed
+                // background loop between sessions is standby, not listening.
                 Triple("MIC", if (isListening) "Listening" else if (isBackgroundLoop) "Background on" else "Off",
-                    isListening || isBackgroundLoop),
+                    isListening),
                 Triple("SCREEN", awarenessMode.label, awarenessMode != ScreenAwarenessMode.OFF),
                 Triple("ACCESS", if (isAccessibility) "Connected" else "Off", isAccessibility),
                 Triple("FLOAT", if (isFloating) "Active" else "Off", isFloating)

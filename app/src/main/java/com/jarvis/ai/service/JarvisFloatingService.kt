@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -85,7 +86,19 @@ class JarvisFloatingService : Service() {
             }
         }
 
-        startForeground(NOTIFICATION_ID, buildNotification("Starting background voice..."))
+        // Android 14+ (targetSdk 35): manifest declares microphone|specialUse,
+        // so the runtime types MUST be passed or the service crashes with
+        // MissingForegroundServiceTypeException before listening can start.
+        val startNotification = buildNotification("Starting background voice...")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID, startNotification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, startNotification)
+        }
         _isRunning.value = true
         runCatching { wakeLock?.acquire(60 * 60 * 1000L) }
 

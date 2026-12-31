@@ -212,7 +212,7 @@ class JarvisBrain(
             val langPref = when (configStore.preferredLanguage) {
                 "hi-IN" -> "Preferred language: Hindi."
                 "en-IN" -> "Preferred language: English."
-                else -> "Language: Match user's language (English, Hindi, or Hinglish)."
+                else -> "Default reply language: Hindi (Devanagari). Understand Hindi, English and Hinglish, including mixed sentences. Reply in English only if the user explicitly asks for English or has clearly chosen an English conversation over several turns."
             }
 
             val systemPrompt = if (persona == PersonaId.JARVIS) {
