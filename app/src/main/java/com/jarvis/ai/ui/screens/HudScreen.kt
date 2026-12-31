@@ -259,7 +259,8 @@ fun HudScreen(vm: JarvisViewModel) {
         @Composable
         fun activityPanel() {
             DashboardPanel(title = "LIVE ACTIVITY", accent = accent, isMaya = isMaya) {
-                // P0-1: pending sensitive-action confirmation (real UI path).
+                // Voice-first: pending actions ask by VOICE only -- this is a
+                // passive status banner, deliberately without buttons.
                 pendingConfirmation?.let { pending ->
                     Column(
                         modifier = Modifier
@@ -270,7 +271,7 @@ fun HudScreen(vm: JarvisViewModel) {
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = "CONFIRMATION NEEDED — nothing has run yet:",
+                            text = "बोलकर पुष्टि करें — अभी कुछ नहीं चला है:",
                             color = JarvisAmber,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -281,23 +282,12 @@ fun HudScreen(vm: JarvisViewModel) {
                             fontSize = 12.sp,
                             modifier = Modifier.padding(vertical = 4.dp)
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            androidx.compose.material3.Button(
-                                onClick = { vm.confirmPendingAction() },
-                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                    containerColor = JarvisAmber, contentColor = JarvisBg
-                                )
-                            ) {
-                                Text("Confirm", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            androidx.compose.material3.OutlinedButton(
-                                onClick = { vm.cancelPendingAction() }
-                            ) {
-                                Text("Cancel", fontSize = 12.sp, color = JarvisCrimson)
-                            }
-                        }
                         Text(
-                            text = "Or say “confirm” / “पुष्टि करो” — the action runs only for this exact request, once.",
+                            text = if (pending.kind.name.startsWith("FINANCIAL")) {
+                                "पैसों वाला काम है — दो बार “हाँ” बोलना होगा।"
+                            } else {
+                                "“हाँ” कहें तो होगा, “नहीं” कहें तो रद्द।"
+                            },
                             color = JarvisMuted,
                             fontSize = 10.sp,
                             modifier = Modifier.padding(top = 4.dp)

@@ -113,7 +113,11 @@ class JarvisBrain(
     fun cancelPendingAction(speakReply: Boolean = true) {
         val pending = confirmationGate.currentPending() ?: return
         confirmationGate.cancel()
-        val msg = "Cancelled — nothing was executed. (${pending.summary})"
+        val msg = if (pending.persona == PersonaId.MAYA) {
+            "रद्द कर दिया बाबू — कुछ नहीं किया मैंने। (${pending.summary})"
+        } else {
+            "रद्द कर दिया सर — कुछ नहीं किया। (${pending.summary})"
+        }
         _lastResponse.value = msg
         _uiState.value = JarvisUiState.Idle
         if (speakReply) {
@@ -131,14 +135,50 @@ class JarvisBrain(
         // Screen/web/memory/tool content never reaches this check.
         val pendingNow = confirmationGate.currentPending()
         if (pendingNow != null) {
-            if (ConfirmationGate.isConfirmationPhrase(initialText)) {
-                confirmPendingAction()
-                return
-            }
             if (ConfirmationGate.isCancellationPhrase(initialText)) {
                 cancelPendingAction(speakReply = speakReply)
                 return
             }
+            val affirmative = ConfirmationGate.isAffirmativeVoiceReply(initialText) ||
+                ConfirmationGate.isConfirmationPhrase(initialText)
+            if (affirmative) {
+                if (pendingNow.kind == ConfirmationGate.PendingKind.FINANCIAL_STAGE_1) {
+                    // Financial step 1 of 2 spoken confirmations granted:
+                    // announce the exact details again and require a second
+                    // independent affirmative reply before anything runs.
+                    if (confirmationGate.advanceFinancial(pendingNow.id)) {
+                        val stage2 = confirmationGate.currentPending()
+                        if (stage2 != null) {
+                            scope.launch {
+                                runCatching {
+                                    dao.insertMessage(
+                                        ChatMessageEntity(
+                                            role = "assistant",
+                                            content = stage2.announcement,
+                                            persona = stage2.persona.name
+                                        )
+                                    )
+                                }
+                            }
+                            _lastResponse.value = stage2.announcement
+                            if (speakReply) {
+                                _uiState.value = JarvisUiState.Speaking(stage2.announcement)
+                                voiceEngine.speakAsPersona(stage2.announcement, stage2.persona)
+                            } else {
+                                _uiState.value = JarvisUiState.Idle
+                                voiceEngine.resumeListeningAfterTurn()
+                            }
+                        }
+                    }
+                    return
+                }
+                confirmPendingAction()
+                return
+            }
+            // Any other utterance: the user moved on (or answered something
+            // else). Drop the stale pending silently so a later stray
+            // affirmative can never execute it, then process the new turn.
+            confirmationGate.cancel()
         }
 
         // Capture the persona for THIS turn before doing anything async, so a
@@ -273,6 +313,9 @@ class JarvisBrain(
                 ScreenContextHolder.latestScreenshotBase64.value
             } else null
 
+            val gateAnnouncement =
+                java.util.concurrent.atomic.AtomicReference<String?>(null)
+
             val result = geminiClient.generateWithTools(
                 apiKey = configStore.geminiApiKey,
                 model = configStore.selectedModel,
@@ -288,7 +331,12 @@ class JarvisBrain(
                     }
                 },
                 executeTool = { toolCall ->
-                    val res = actionEngine.execute(toolCall)
+                    val res = actionEngine.execute(toolCall, userCommandText = text)
+                    if (res.data?.get("requiresConfirmation") == true) {
+                        (res.data["confirmationAnnouncement"] as? String)?.let {
+                            gateAnnouncement.set(it)
+                        }
+                    }
                     dao.insertMessage(
                         ChatMessageEntity(
                             role = "tool",
@@ -305,13 +353,17 @@ class JarvisBrain(
 
             result.fold(
                 onSuccess = { reply ->
+                    // A gated action is pending spoken confirmation: the
+                    // system's exact announcement (amount/recipient included
+                    // for financial actions) replaces the model reply.
+                    val spokenReply = gateAnnouncement.get() ?: reply
                     dao.insertMessage(
-                        ChatMessageEntity(role = "assistant", content = reply, persona = persona.name)
+                        ChatMessageEntity(role = "assistant", content = spokenReply, persona = persona.name)
                     )
-                    _lastResponse.value = reply
+                    _lastResponse.value = spokenReply
                     if (speakReply) {
-                        _uiState.value = JarvisUiState.Speaking(reply)
-                        voiceEngine.speakAsPersona(reply, persona)
+                        _uiState.value = JarvisUiState.Speaking(spokenReply)
+                        voiceEngine.speakAsPersona(spokenReply, persona)
                     } else {
                         _uiState.value = JarvisUiState.Idle
                         voiceEngine.resumeListeningAfterTurn()

@@ -52,7 +52,7 @@ class JarvisActionEngine(
      *   (Rejected = never runs; RequiresConfirmation = gated; Allowed = runs).
      * - everything else (read-only/harmless): runs normally.
      */
-    private fun securityPreCheck(call: GeminiToolCall): ToolExecutionResult? {
+    private fun securityPreCheck(call: GeminiToolCall, userCommandText: String): ToolExecutionResult? {
         if (call.name == "run_termux_command") {
             when (val verdict = TermuxCommandPolicy.classify(call.args.optString("command"))) {
                 is TermuxCommandPolicy.Verdict.Rejected ->
@@ -63,29 +63,35 @@ class JarvisActionEngine(
                 TermuxCommandPolicy.Verdict.Allowed -> return null
             }
         }
-        // FIX 1 (Round 2): click_ui_element is always gated; type_text is
-        // gated only when submit=true. Same shared gate for both personas.
+        // Voice-first policy: click_ui_element / type_text+submit are gated
+        // only when NOT clearly commanded in the user's current utterance
+        // (ConfirmationGate.classify decides); financial actions are always
+        // gated for two spoken confirmations. No popup/tap confirmation.
         val needsGate = ConfirmationGate.requiresConfirmation(call) ||
-            call.name == "run_termux_command"
+            call.name == "run_termux_command" ||
+            ConfirmationGate.isFinancial(call)
         if (!needsGate) return null
-        return when (val auth = confirmationGate.authorize(call, activePersona())) {
+        return when (val auth = confirmationGate.authorize(call, activePersona(), userCommandText)) {
             ConfirmationGate.Authorization.Allowed -> null
             is ConfirmationGate.Authorization.Blocked -> ToolExecutionResult(
                 success = false,
                 message = "CONFIRMATION_REQUIRED: This action was NOT executed. " +
-                    "It needs the user's explicit confirmation first: ${auth.pending.summary}. " +
-                    "Ask the user to confirm (say 'confirm' or tap Confirm). Do not claim it was done.",
+                    "It needs the user's spoken confirmation first: ${auth.pending.summary}. " +
+                    "The exact confirmation question is being spoken to the user by the system; " +
+                    "do not ask again yourself and do not claim it was done.",
                 data = mapOf(
                     "confirmationId" to auth.pending.id,
                     "confirmationSummary" to auth.pending.summary,
+                    "confirmationKind" to auth.pending.kind.name,
+                    "confirmationAnnouncement" to auth.pending.announcement,
                     "requiresConfirmation" to true
                 )
             )
         }
     }
 
-    suspend fun execute(call: GeminiToolCall): ToolExecutionResult {
-        securityPreCheck(call)?.let { return it }
+    suspend fun execute(call: GeminiToolCall, userCommandText: String = ""): ToolExecutionResult {
+        securityPreCheck(call, userCommandText)?.let { return it }
         val args = call.args
         return when (call.name) {
             "schedule_reminder", "schedule_alarm" -> {
