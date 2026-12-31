@@ -39,15 +39,43 @@ jobs:
             https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.14/sherpa-onnx-2.0.4.aar
 
       - name: Run unit tests
+        id: unittests
+        continue-on-error: true
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      - name: Publish test failures as annotations + summary
+        if: always()
+        run: |
+          {
+            echo "## Unit test output (tail)"
+            echo '```'
+            find app/build/test-results app/build/reports/tests -name "*.txt" -o -name "TEST-*.xml" 2>/dev/null | head -20
+            for f in $(find app/build/test-results -name "*.txt" 2>/dev/null); do
+              echo "===== $f ====="
+              head -c 6000 "$f"
+              echo
+            done
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -rho 'message="[^"]*"' app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | head -20 \
+            | while IFS= read -r line; do echo "::error::$line"; done || true
+          # Also surface Kotlin compile errors if present in a rerun-needed build log
+          echo "test outcome: ${{ steps.unittests.outcome }}"
+
       - name: Assemble debug APK (compile check only, not published)
+        if: steps.unittests.outcome == 'success'
         run: ./gradlew assembleDebug --stacktrace
+
+      - name: Fail if tests failed
+        if: steps.unittests.outcome != 'success'
+        run: exit 1
 
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-reports
-          path: app/build/reports/tests/
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
           if-no-files-found: ignore
