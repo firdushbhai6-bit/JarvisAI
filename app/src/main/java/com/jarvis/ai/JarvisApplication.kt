@@ -15,6 +15,7 @@ import com.jarvis.ai.data.db.JarvisDatabase
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiClient
 import com.jarvis.ai.persona.PersonaManager
+import com.jarvis.ai.security.ConfirmationGate
 import com.jarvis.ai.voice.JarvisVoiceEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +63,8 @@ class JarvisApplication : Application() {
         // prompt, history/memory scope and voice per turn.
         personaManager = PersonaManager(configStore)
         val personaProvider = { personaManager.current }
+        // ONE shared confirmation gate for both personas (P0-1).
+        val confirmationGate = ConfirmationGate()
 
         geminiClient = GeminiClient()
         appLauncher = AppLauncher(this, dao, personaProvider)
@@ -79,7 +82,8 @@ class JarvisApplication : Application() {
             termuxController = termuxController,
             researchEngine = researchEngine,
             reminderScheduler = ReminderScheduler(this),
-            personaProvider = personaProvider
+            personaProvider = personaProvider,
+            confirmationGate = confirmationGate
         )
         voiceEngine = JarvisVoiceEngine(this, configStore, appScope, personaProvider)
         brain = JarvisBrain(
@@ -89,7 +93,8 @@ class JarvisApplication : Application() {
             actionEngine = actionEngine,
             voiceEngine = voiceEngine,
             scope = appScope,
-            personaManager = personaManager
+            personaManager = personaManager,
+            confirmationGate = confirmationGate
         )
     }
 

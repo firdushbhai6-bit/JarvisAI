@@ -107,6 +107,19 @@ fun SettingsScreen(
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.4.sp
         )
+        if (!vm.config.isSecureStorageAvailable) {
+            Text(
+                text = "⚠ " + (vm.config.secureStorageError ?: "Secure encrypted storage is unavailable. Settings will not persist."),
+                color = JarvisAmber,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(JarvisAmber.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                    .border(1.dp, JarvisAmber.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .padding(10.dp)
+            )
+        }
+
 
         // Gemini API Card
         Column(

@@ -1,0 +1,216 @@
+package com.jarvis.ai.automation
+
+/**
+ * Structured Termux command policy (single simple command only).
+ *
+ * Termux execution dispatches through `bash -lc <string>`, so the raw
+ * string is lexed here before anything runs:
+ *  - shell operators, substitutions, redirections, env-var prefixes and
+ *    line breaks OUTSIDE quotes are rejected outright;
+ *  - wrapper/interpreter indirection that hides the real executable
+ *    (env/timeout/nice/nohup/xargs/eval/exec/su/sudo/bash -c…) is rejected;
+ *  - destructive executables are rejected outright, never executed;
+ *  - sensitive executables (interpreters, installers, kill, mv, git
+ *    mutations…) require the P0-1 ConfirmationGate;
+ *  - read-only everyday commands (ls/cat/echo/pwd/df…) run without friction.
+ *
+ * Quoting is honored: `echo "a; rm x"` is a literal argument, not chaining.
+ * Commands that cannot be lexed reliably (unterminated quotes, control
+ * characters) are rejected as uninspectable.
+ */
+object TermuxCommandPolicy {
+
+    sealed interface Verdict {
+        /** Safe to execute without confirmation. */
+        data object Allowed : Verdict
+
+        /** Executable only after real user confirmation (ConfirmationGate). */
+        data class RequiresConfirmation(val reason: String) : Verdict
+
+        /** Never executable through the assistant. */
+        data class Rejected(val reason: String) : Verdict
+    }
+
+    sealed interface LexResult {
+        data class Tokens(val tokens: List<String>) : LexResult
+        data class OperatorsFound(val reason: String) : LexResult
+        data class Uninspectable(val reason: String) : LexResult
+    }
+
+    const val MAX_COMMAND_LENGTH = 8192
+
+    /** Executables rejected outright (destructive / privilege); confirmation never suffices. */
+    private val DESTRUCTIVE = setOf(
+        "rm", "rmdir", "shred", "dd", "wipe",
+        "chmod", "chown", "chroot", "mount", "umount",
+        "reboot", "shutdown", "halt", "poweroff"
+    )
+
+    /** Wrappers that hide/replace the real executable — always rejected. */
+    private val WRAPPERS = setOf(
+        "env", "timeout", "nice", "nohup", "xargs", "ionice", "stdbuf",
+        "sudo", "su", "doas", "busybox", "eval", "exec",
+        "bash", "sh", "zsh", "dash", "ash", "ksh"
+    )
+
+    /** Require confirmation (interpreter/privilege-adjacent/writing operations). */
+    private val SENSITIVE = setOf(
+        "mv", "ln", "tee", "install",
+        "kill", "killall", "pkill",
+        "apt", "apt-get", "pkg", "pip", "pip2", "pip3", "npm", "yarn", "pnpm", "gem", "cargo",
+        "curl", "wget",
+        "python", "python2", "python3", "node", "deno", "ruby", "perl", "php", "lua",
+        "tar", "unzip", "gunzip", "7z", "7za"
+    )
+
+    /** git subcommands that do not mutate working tree/history/remote. */
+    private val GIT_READONLY = setOf(
+        "status", "log", "diff", "show", "branch", "remote", "rev-parse", "blame", "stash" // stash list handled below
+    )
+
+    fun classify(command: String): Verdict {
+        val trimmed = command.trim()
+        if (trimmed.isBlank()) return Verdict.Rejected("Command cannot be empty.")
+        if (trimmed.length > MAX_COMMAND_LENGTH) {
+            return Verdict.Rejected("Command exceeds the maximum allowed length.")
+        }
+        if (trimmed.any { it.isISOControl() && it != '\t' }) {
+            return Verdict.Rejected("Control characters and multiline commands are not allowed.")
+        }
+
+        val tokens = when (val lexed = tokenize(trimmed)) {
+            is LexResult.Tokens -> lexed.tokens
+            is LexResult.OperatorsFound -> return Verdict.Rejected(lexed.reason)
+            is LexResult.Uninspectable -> return Verdict.Rejected(lexed.reason)
+        }
+        if (tokens.isEmpty()) return Verdict.Rejected("Command cannot be empty.")
+
+        // Environment-variable prefix (FOO=bar cmd …) hides the real environment.
+        val first = tokens.first()
+        if (ENV_PREFIX.matches(first)) {
+            return Verdict.Rejected(
+                "Environment-variable prefixes are not allowed; run the plain command instead."
+            )
+        }
+        if (first.startsWith("$")) {
+            return Verdict.Rejected("Commands starting with a variable expansion are not inspectable.")
+        }
+
+        val executablePath = first
+        val executable = executablePath.substringAfterLast('/').lowercase()
+        if (executable.isBlank()) return Verdict.Rejected("Invalid executable.")
+
+        if (executable in WRAPPERS) {
+            return Verdict.Rejected(
+                "Wrapper/interpreter commands ('$executable') are not allowed because the real executable cannot be inspected. Run the underlying command directly."
+            )
+        }
+        if (executable in DESTRUCTIVE || executable.startsWith("mkfs") || executable.startsWith("termux-reset")) {
+            return Verdict.Rejected("Blocked potentially destructive command: '$executable'.")
+        }
+
+        // find mutating flags
+        if (executable == "find" && tokens.any { it == "-delete" || it == "-exec" || it == "-execdir" || it == "-ok" || it == "-okdir" }) {
+            return Verdict.Rejected("find with -delete/-exec is blocked as destructive/indirect execution.")
+        }
+        // sed -i writes files in place
+        if (executable == "sed" && tokens.any { it == "-i" || it.startsWith("-i") }) {
+            return Verdict.RequiresConfirmation("sed in-place editing modifies files.")
+        }
+        // git: read-only subcommands allowed, mutations require confirmation
+        if (executable == "git") {
+            val sub = tokens.getOrNull(1)?.lowercase() ?: return Verdict.Rejected("git command needs a subcommand.")
+            val isReadOnly = sub in GIT_READONLY && !(sub == "stash" && tokens.getOrNull(2) == "push")
+            return if (isReadOnly) Verdict.Allowed
+            else Verdict.RequiresConfirmation("git $sub can modify the repository.")
+        }
+
+        if (executable in SENSITIVE) {
+            return Verdict.RequiresConfirmation("'$executable' can modify state or execute code.")
+        }
+
+        // Path-qualified unknown executables (./script, ~/bin/x, /abs/path): code execution.
+        if (executablePath.contains('/')) {
+            return Verdict.RequiresConfirmation("Running '$executablePath' executes a local program.")
+        }
+
+        return Verdict.Allowed
+    }
+
+    private val ENV_PREFIX = Regex("^[A-Za-z_][A-Za-z0-9_]*=.*")
+
+    /**
+     * Shell-ish lexer honoring single/double quotes and backslash escapes.
+     * Returns OperatorsFound for unquoted ; | & > < ` $( ${ ( ) { } and
+     * newlines; Uninspectable for unterminated quotes/dangling escapes.
+     */
+    fun tokenize(input: String): LexResult {
+        val tokens = mutableListOf<String>()
+        val current = StringBuilder()
+        var hasCurrent = false
+        var i = 0
+        var state = 0 // 0 unquoted, 1 single-quoted, 2 double-quoted
+
+        fun flush() {
+            if (hasCurrent) {
+                tokens.add(current.toString())
+                current.clear()
+                hasCurrent = false
+            }
+        }
+
+        while (i < input.length) {
+            val c = input[i]
+            when (state) {
+                0 -> when {
+                    c == ' ' || c == '\t' -> flush()
+                    c == '\n' || c == '\r' -> return LexResult.OperatorsFound(
+                        "Multiline/chained commands are not allowed; run a single simple command."
+                    )
+                    c == ';' || c == '|' || c == '&' || c == '>' || c == '<' ||
+                        c == '(' || c == ')' || c == '{' || c == '}' ->
+                        return LexResult.OperatorsFound(
+                            "Shell chaining, redirection and subshells are not allowed; run a single simple command."
+                        )
+                    c == '`' -> return LexResult.OperatorsFound(
+                        "Command substitution (backticks) is not allowed."
+                    )
+                    c == '$' && i + 1 < input.length && (input[i + 1] == '(' || input[i + 1] == '{') ->
+                        return LexResult.OperatorsFound("Command/parameter substitution is not allowed.")
+                    c == '\'' -> { state = 1; hasCurrent = true }
+                    c == '"' -> { state = 2; hasCurrent = true }
+                    c == '\\' -> {
+                        if (i + 1 >= input.length) return LexResult.Uninspectable("Dangling escape at end of command.")
+                        current.append(input[i + 1]); hasCurrent = true; i++
+                    }
+                    else -> { current.append(c); hasCurrent = true }
+                }
+                1 -> when (c) {
+                    '\'' -> state = 0
+                    else -> current.append(c)
+                }
+                else -> when (c) {
+                    '"' -> state = 0
+                    '`' -> return LexResult.OperatorsFound("Command substitution (backticks) is not allowed.")
+                    '$' && i + 1 < input.length && (input[i + 1] == '(' || input[i + 1] == '{') ->
+                        return LexResult.OperatorsFound("Command/parameter substitution is not allowed.")
+                    '\\' -> {
+                        if (i + 1 >= input.length) return LexResult.Uninspectable("Dangling escape at end of command.")
+                        val next = input[i + 1]
+                        // In double quotes backslash only escapes " \ $ ` — keep it simple/safe:
+                        if (next == '"' || next == '\\' || next == '$' || next == '`') {
+                            current.append(next); i++
+                        } else {
+                            current.append('\\')
+                        }
+                    }
+                    else -> current.append(c)
+                }
+            }
+            i++
+        }
+        if (state != 0) return LexResult.Uninspectable("Unterminated quote — command cannot be inspected safely.")
+        flush()
+        return LexResult.Tokens(tokens)
+    }
+}

@@ -13,6 +13,7 @@ import com.jarvis.ai.gemini.GeminiToolCall
 import com.jarvis.ai.gemini.ToolExecutionResult
 import com.jarvis.ai.persona.MemoryScope
 import com.jarvis.ai.persona.PersonaId
+import com.jarvis.ai.security.ConfirmationGate
 import com.jarvis.ai.service.ScreenCaptureConsentActivity
 import org.json.JSONArray
 
@@ -31,13 +32,58 @@ class JarvisActionEngine(
      * persona only scopes memories and tool-result attribution). Defaults to
      * JARVIS so existing constructions keep their original behaviour.
      */
-    private val personaProvider: () -> PersonaId = { PersonaId.JARVIS }
+    private val personaProvider: () -> PersonaId = { PersonaId.JARVIS },
+    /**
+     * Shared execution-layer confirmation gate (P0-1). JARVIS and MAYA use
+     * the SAME gate instance via JarvisApplication; neither persona, prompt
+     * content, screen/web/memory content, nor tool output can bypass it.
+     */
+    private val confirmationGate: ConfirmationGate = ConfirmationGate()
 ) {
 
     private fun activePersona(): PersonaId = runCatching { personaProvider() }
         .getOrDefault(PersonaId.JARVIS)
 
+    /**
+     * Security pre-check executed before ANY tool runs.
+     * Returns a failure result to short-circuit execution, or null to proceed.
+     * - make_call / send_whatsapp_message / write_termux_file: always gated.
+     * - run_termux_command: TermuxCommandPolicy classification decides
+     *   (Rejected = never runs; RequiresConfirmation = gated; Allowed = runs).
+     * - everything else (read-only/harmless): runs normally.
+     */
+    private fun securityPreCheck(call: GeminiToolCall): ToolExecutionResult? {
+        if (call.name == "run_termux_command") {
+            when (val verdict = TermuxCommandPolicy.classify(call.args.optString("command"))) {
+                is TermuxCommandPolicy.Verdict.Rejected ->
+                    return ToolExecutionResult(false, "Blocked by Termux security policy: ${verdict.reason}")
+                is TermuxCommandPolicy.Verdict.RequiresConfirmation -> {
+                    // fall through to the confirmation gate below
+                }
+                TermuxCommandPolicy.Verdict.Allowed -> return null
+            }
+        }
+        val needsGate = call.name in ConfirmationGate.SENSITIVE_TOOLS ||
+            call.name == "run_termux_command"
+        if (!needsGate) return null
+        return when (val auth = confirmationGate.authorize(call, activePersona())) {
+            ConfirmationGate.Authorization.Allowed -> null
+            is ConfirmationGate.Authorization.Blocked -> ToolExecutionResult(
+                success = false,
+                message = "CONFIRMATION_REQUIRED: This action was NOT executed. " +
+                    "It needs the user's explicit confirmation first: ${auth.pending.summary}. " +
+                    "Ask the user to confirm (say 'confirm' or tap Confirm). Do not claim it was done.",
+                data = mapOf(
+                    "confirmationId" to auth.pending.id,
+                    "confirmationSummary" to auth.pending.summary,
+                    "requiresConfirmation" to true
+                )
+            )
+        }
+    }
+
     suspend fun execute(call: GeminiToolCall): ToolExecutionResult {
+        securityPreCheck(call)?.let { return it }
         val args = call.args
         return when (call.name) {
             "schedule_reminder", "schedule_alarm" -> {

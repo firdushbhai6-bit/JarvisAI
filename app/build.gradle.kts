@@ -135,6 +135,7 @@ dependencies {
     testImplementation("androidx.room:room-testing:2.6.1")
     // Real SQLite on the JVM for migration/isolation unit tests (test-only).
     testImplementation("org.xerial:sqlite-jdbc:3.45.3.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 
     // Instrumented migration test (MigrationTestHelper, needs an emulator/device to run)
     androidTestImplementation("androidx.room:room-testing:2.6.1")

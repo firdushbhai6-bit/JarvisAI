@@ -89,6 +89,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         .flatMapLatest { persona -> dao.observeResearchReports(persona.name) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
+    /** Pending sensitive-action confirmation (P0-1 gate; null when none). */
+    val pendingConfirmation = app.brain.pendingConfirmation
+
+    fun confirmPendingAction() = app.brain.confirmPendingAction()
+    fun cancelPendingAction() = app.brain.cancelPendingAction()
+
     /** Tap-switch from the UI: silent (no greeting), per UX spec. */
     fun switchPersona(persona: PersonaId) {
         app.personaManager.switchTo(persona)

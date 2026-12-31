@@ -91,6 +91,7 @@ fun HudScreen(vm: JarvisViewModel) {
     val isAccessibility by vm.isAccessibilityConnected.collectAsState()
     val isFloating by vm.isFloatingActive.collectAsState()
     val isBackgroundLoop by vm.isBackgroundLoopActive.collectAsState()
+    val pendingConfirmation by vm.pendingConfirmation.collectAsState()
 
     val isMaya = activePersona == PersonaId.MAYA
     val personaName = if (isMaya) vm.config.mayaAssistantName else vm.config.assistantName
@@ -246,6 +247,51 @@ fun HudScreen(vm: JarvisViewModel) {
         @Composable
         fun activityPanel() {
             DashboardPanel(title = "LIVE ACTIVITY", accent = accent, isMaya = isMaya) {
+                // P0-1: pending sensitive-action confirmation (real UI path).
+                pendingConfirmation?.let { pending ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .background(JarvisAmber.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                            .border(1.dp, JarvisAmber.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "CONFIRMATION NEEDED — nothing has run yet:",
+                            color = JarvisAmber,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = pending.summary,
+                            color = JarvisText,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.Button(
+                                onClick = { vm.confirmPendingAction() },
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = JarvisAmber, contentColor = JarvisBg
+                                )
+                            ) {
+                                Text("Confirm", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { vm.cancelPendingAction() }
+                            ) {
+                                Text("Cancel", fontSize = 12.sp, color = JarvisCrimson)
+                            }
+                        }
+                        Text(
+                            text = "Or say “confirm” / “पुष्टि करो” — the action runs only for this exact request, once.",
+                            color = JarvisMuted,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
                 val (headline, detail, headlineColor) = activityTexts(
                     avatarState = avatarState,
                     uiState = uiState,

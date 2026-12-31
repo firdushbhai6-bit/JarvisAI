@@ -13,20 +13,61 @@ enum class ScreenAwarenessMode(val label: String) {
 
 class SecureConfigStore(context: Context) {
 
+    /**
+     * True only when values are backed by Android Keystore encryption.
+     * When false, storage is IN-MEMORY ONLY (fail closed — secrets are
+     * never written to plaintext SharedPreferences/files; settings simply
+     * do not persist across process restarts and the UI warns the user).
+     */
+    var isSecureStorageAvailable: Boolean = false
+        private set
+
+    /** Safe, non-sensitive explanation when secure storage is unavailable. */
+    var secureStorageError: String? = null
+        private set
+
     private val prefs: SharedPreferences = try {
         val masterKey = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
-        EncryptedSharedPreferences.create(
+        val encrypted = EncryptedSharedPreferences.create(
             context,
             "jarvis_secure_prefs",
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
-    } catch (_: Exception) {
-        // Fallback only if Keystore is unavailable on a specific device
-        context.getSharedPreferences("jarvis_fallback_prefs", Context.MODE_PRIVATE)
+        isSecureStorageAvailable = true
+        migrateLegacyPlaintextSecrets(context, encrypted)
+        encrypted
+    } catch (e: Exception) {
+        // FAIL CLOSED: never persist secrets in plaintext. An in-memory
+        // store keeps this session working; nothing reaches disk unencrypted.
+        isSecureStorageAvailable = false
+        secureStorageError = "Secure encrypted storage is unavailable on this device " +
+            "(${e.javaClass.simpleName}). Settings will not be saved persistently; " +
+            "your API key must be re-entered each launch."
+        InMemorySharedPreferences()
+    }
+
+    /**
+     * One-time migration for installs whose Keystore failed under the old
+     * (removed) plaintext fallback: copies any legacy plaintext API key into
+     * encrypted storage, then wipes the legacy plaintext file. Runs only
+     * when encrypted storage initialized successfully, so existing secrets
+     * are neither lost nor left in plaintext.
+     */
+    private fun migrateLegacyPlaintextSecrets(context: Context, encrypted: SharedPreferences) {
+        runCatching {
+            val legacy = context.getSharedPreferences("jarvis_fallback_prefs", Context.MODE_PRIVATE)
+            val legacyKey = legacy.getString(KEY_API_KEY, null)
+            if (!legacyKey.isNullOrBlank() && encrypted.getString(KEY_API_KEY, null).isNullOrBlank()) {
+                encrypted.edit().putString(KEY_API_KEY, legacyKey.trim()).apply()
+            }
+            if (legacy.all.isNotEmpty()) {
+                legacy.edit().clear().apply()
+            }
+        }
     }
 
     var geminiApiKey: String
@@ -166,5 +207,72 @@ class SecureConfigStore(context: Context) {
         private const val KEY_MAYA_VOICE_NAME_EN = "maya_voice_name_en"
         private const val KEY_MAYA_VOICE_NAME_HI = "maya_voice_name_hi"
         private const val KEY_MAYA_GREETING_ROTATION = "maya_greeting_rotation"
+    }
+}
+
+/**
+ * Ephemeral in-memory SharedPreferences used ONLY when Keystore-backed
+ * encryption is unavailable (fail-closed mode). Data never touches disk.
+ */
+private class InMemorySharedPreferences : SharedPreferences {
+    private val data = mutableMapOf<String, Any?>()
+
+    override fun getAll(): MutableMap<String, *> = HashMap(data)
+    override fun getString(key: String, defValue: String?): String? =
+        data[key] as? String ?: defValue
+
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String, defValues: MutableSet<String>?): MutableSet<String>? =
+        (data[key] as? MutableSet<String>) ?: defValues
+
+    override fun getInt(key: String, defValue: Int): Int = data[key] as? Int ?: defValue
+    override fun getLong(key: String, defValue: Long): Long = data[key] as? Long ?: defValue
+    override fun getFloat(key: String, defValue: Float): Float = data[key] as? Float ?: defValue
+    override fun getBoolean(key: String, defValue: Boolean): Boolean =
+        data[key] as? Boolean ?: defValue
+    override fun contains(key: String): Boolean = data.containsKey(key)
+    override fun edit(): SharedPreferences.Editor = EditorImpl()
+    override fun registerOnSharedPreferenceChangeListener(
+        listener: SharedPreferences.OnSharedPreferenceChangeListener?
+    ) { /* no-op: single-process ephemeral store */ }
+    override fun unregisterOnSharedPreferenceChangeListener(
+        listener: SharedPreferences.OnSharedPreferenceChangeListener?
+    ) { /* no-op */ }
+
+    private inner class EditorImpl : SharedPreferences.Editor {
+        private val pending = linkedMapOf<String, Any?>()
+        private var clearRequested = false
+
+        override fun putString(key: String, value: String?): SharedPreferences.Editor =
+            also { pending[key] = value }
+        override fun putStringSet(
+            key: String, values: MutableSet<String>?
+        ): SharedPreferences.Editor = also { pending[key] = values }
+        override fun putInt(key: String, value: Int): SharedPreferences.Editor =
+            also { pending[key] = value }
+        override fun putLong(key: String, value: Long): SharedPreferences.Editor =
+            also { pending[key] = value }
+        override fun putFloat(key: String, value: Float): SharedPreferences.Editor =
+            also { pending[key] = value }
+        override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor =
+            also { pending[key] = value }
+        override fun remove(key: String): SharedPreferences.Editor =
+            also { pending[key] = REMOVED }
+        override fun clear(): SharedPreferences.Editor = also { clearRequested = true }
+        override fun commit(): Boolean { applyChanges(); return true }
+        override fun apply() = applyChanges()
+
+        private fun applyChanges() {
+            if (clearRequested) data.clear()
+            for ((k, v) in pending) {
+                if (v === REMOVED) data.remove(k) else data[k] = v
+            }
+            pending.clear()
+            clearRequested = false
+        }
+    }
+
+    private companion object {
+        val REMOVED = Any()
     }
 }
