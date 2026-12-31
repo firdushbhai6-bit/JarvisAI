@@ -78,12 +78,19 @@ object UrlSafety {
 
     private fun parseLiteralIp(host: String): InetAddress? {
         val candidate = host.removeSurrounding("[", "]")
-        // IPv4 literal via getByAddress(byte[]) — never touches DNS.
-        parseLiteralIpv4(candidate)?.let { bytes ->
-            return InetAddress.getByAddress(bytes)
+        // IPv4 dotted-quad literal: parse ourselves (no DNS involved).
+        val parts = candidate.split('.')
+        if (parts.size == 4 && parts.all { it.length in 1..3 && it.all(Char::isDigit) }) {
+            val bytes = ByteArray(4)
+            var ok = true
+            for (i in 0..3) {
+                val v = parts[i].toIntOrNull()
+                if (v == null || v !in 0..255) { ok = false; break }
+                bytes[i] = v.toByte()
+            }
+            if (ok) return InetAddress.getByAddress(bytes)
         }
-        // IPv6 literal: getByName on a colon-containing literal parses
-        // locally without DNS. Guard the regex check so hostnames never reach it.
+        // Bracketed/stringy IPv6 literal: getByName parses locally, no DNS.
         if (candidate.contains(':')) {
             return runCatching { InetAddress.getByName(candidate) }.getOrNull()
         }
@@ -191,11 +198,11 @@ object UrlSafety {
         }
         val sink = Buffer()
         body.source().use { source ->
-            val chunk = Buffer()
             while (true) {
+                val chunk = Buffer()
                 val read = source.read(chunk, 8192)
                 if (read == -1L) break
-                if (sink.size + chunk.size > maxBytes) {
+                if (sink.size + read > maxBytes) {
                     throw IllegalStateException("Response too large.")
                 }
                 sink.write(chunk)

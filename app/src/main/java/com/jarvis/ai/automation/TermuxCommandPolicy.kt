@@ -185,16 +185,16 @@ object TermuxCommandPolicy {
                     }
                     else -> { current.append(c); hasCurrent = true }
                 }
-                1 -> when (c) {
-                    '\'' -> state = 0
+                1 -> when {
+                    c == '\'' -> state = 0
                     else -> current.append(c)
                 }
-                else -> when (c) {
-                    '"' -> state = 0
-                    '`' -> return LexResult.OperatorsFound("Command substitution (backticks) is not allowed.")
-                    ('$' && i + 1 < input.length && (input[i + 1] == '(' || input[i + 1] == '{')) ->
+                else -> when {
+                    c == '"' -> state = 0
+                    c == '`' -> return LexResult.OperatorsFound("Command substitution (backticks) is not allowed.")
+                    c == '$' && i + 1 < input.length && (input[i + 1] == '(' || input[i + 1] == '{') ->
                         return LexResult.OperatorsFound("Command/parameter substitution is not allowed.")
-                    '\\' -> {
+                    c == '\\' -> {
                         if (i + 1 >= input.length) return LexResult.Uninspectable("Dangling escape at end of command.")
                         val next = input[i + 1]
                         // In double quotes backslash only escapes " \ $ ` — keep it simple/safe:
