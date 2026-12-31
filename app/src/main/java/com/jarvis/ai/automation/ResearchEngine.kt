@@ -50,7 +50,7 @@ class ResearchEngine(
             if (!UrlSafety.isAllowedContentType(resp.header("Content-Type"))) {
                 throw IllegalStateException("Unsupported content type.")
             }
-            UrlSafety.readBodyLimited(resp.body).toString(Charsets.UTF_8)
+            UrlSafety.readBodyLimited(resp.body ?: throw IllegalStateException("Empty response body.")).toString(Charsets.UTF_8)
         }
     }
 

@@ -77,19 +77,17 @@ object UrlSafety {
     }
 
     private fun parseLiteralIp(host: String): InetAddress? {
-        // URI.getHost() already validated the literal form; getByName on a
-        // literal does not perform DNS lookups.
         val candidate = host.removeSurrounding("[", "]")
-        return try {
-            val addr = InetAddress.getByName(candidate)
-            // getByName may resolve names too; only accept when the textual
-            // form is actually an IP literal.
-            val isIpv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(candidate)
-            val isIpv6 = candidate.contains(':')
-            if (isIpv4 || isIpv6) addr else null
-        } catch (e: Exception) {
-            null
+        // IPv4 literal via getByAddress(byte[]) — never touches DNS.
+        parseLiteralIpv4(candidate)?.let { bytes ->
+            return InetAddress.getByAddress(bytes)
         }
+        // IPv6 literal: getByName on a colon-containing literal parses
+        // locally without DNS. Guard the regex check so hostnames never reach it.
+        if (candidate.contains(':')) {
+            return runCatching { InetAddress.getByName(candidate) }.getOrNull()
+        }
+        return null
     }
 
     /** True for loopback, private, link-local, CGNAT, multicast, reserved, unspecified. */
