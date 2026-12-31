@@ -121,6 +121,11 @@ object TermuxCommandPolicy {
         if (executable == "git") {
             val sub = tokens.getOrNull(1)?.lowercase() ?: return Verdict.Rejected("git command needs a subcommand.")
             val isReadOnly = sub in GIT_READONLY && !(sub == "stash" && tokens.getOrNull(2) == "push")
+            val destructiveGit = sub == "reset" && tokens.getOrNull(2) == "--hard"
+            val destructiveClean = sub == "clean" && tokens.any { it.startsWith("-f") || it == "--force" }
+            if (destructiveGit || destructiveClean) {
+                return Verdict.Rejected("Destructive git operation ('git $sub') is blocked.")
+            }
             return if (isReadOnly) Verdict.Allowed
             else Verdict.RequiresConfirmation("git $sub can modify the repository.")
         }

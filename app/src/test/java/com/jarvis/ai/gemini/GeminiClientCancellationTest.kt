@@ -64,12 +64,12 @@ class GeminiClientCancellationTest {
             MockResponse()
                 .setResponseCode(200)
                 .setBody(successJson)
-                .setBodyDelay(15, TimeUnit.SECONDS)
+                .setHeadersDelay(15, TimeUnit.SECONDS)
         )
         val deferred = async {
             client().generateWithSearchGrounding("test-key", "gemini-2.5-flash", "hi")
         }
-        delay(500) // let the request reach the server and stall in body delay
+        delay(500) // let the request reach the server and stall awaiting response headers
         val started = System.nanoTime()
         deferred.cancel()
         val finished = withTimeoutOrNull(5_000) {
@@ -88,7 +88,7 @@ class GeminiClientCancellationTest {
             MockResponse()
                 .setResponseCode(200)
                 .setBody(successJson)
-                .setBodyDelay(15, TimeUnit.SECONDS)
+                .setHeadersDelay(15, TimeUnit.SECONDS)
         )
         var deliveredSuccess = false
         val job = async {
