@@ -599,7 +599,7 @@ class JarvisVoiceEngine(
                         // when no confidence is reported the guard never
                         // blocks (fail-open for the real user).
                         val confidence = results
-                            ?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                            ?.getFloatArray("confidence_scores")
                             ?.firstOrNull()
                         val mediaActive = runCatching {
                             (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
