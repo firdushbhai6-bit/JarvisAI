@@ -256,9 +256,11 @@ class ConfirmationGateTest {
         // Model picked a contact the user did not name -> not silently called:
         val wrongCall = gate.authorize(callRahul, PersonaId.JARVIS, "पापा को कॉल करो")
         assertTrue(wrongCall is ConfirmationGate.Authorization.Blocked)
-        // ...but the actually-requested contact executes directly:
+        // ...but the actually-requested contact executes directly
+        // (contact name in the same script the user spoke):
+        val rahulDev = call("make_call", """{"contact_name":"राहुल"}""")
         assertTrue(
-            gate.authorize(callRahul, PersonaId.MAYA, "राहुल को कॉल करो")
+            gate.authorize(rahulDev, PersonaId.MAYA, "राहुल को कॉल करो")
                 is ConfirmationGate.Authorization.Allowed
         )
     }
