@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -39,6 +40,7 @@ class JarvisVoiceEngine(
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var speechRecognizer: SpeechRecognizer? = null
+    private var forceStandardRecognizer = false
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
@@ -241,7 +243,25 @@ class JarvisVoiceEngine(
             }
 
             destroyRecognizer()
-            val recognizer = SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+            val preferOnDevice = !forceStandardRecognizer &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+
+            val recognizer = try {
+                if (preferOnDevice) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context.applicationContext)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+                }
+            } catch (e: RuntimeException) {
+                forceStandardRecognizer = true
+                try {
+                    SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+                } catch (fallbackError: RuntimeException) {
+                    onVoiceError?.invoke("Speech recognizer could not start: ${fallbackError.message ?: "unknown error"}")
+                    return@post
+                }
+            }
             speechRecognizer = recognizer
 
             recognizer.setRecognitionListener(object : RecognitionListener {
@@ -334,9 +354,24 @@ class JarvisVoiceEngine(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             }
-            recognizer.startListening(intent)
+            try {
+                recognizer.startListening(intent)
+            } catch (e: RuntimeException) {
+                _isListening.value = false
+                _partialTranscript.value = ""
+                if (preferOnDevice) {
+                    forceStandardRecognizer = true
+                }
+                destroyRecognizer()
+                if (shouldContinueListening() && !_isSpeaking.value) {
+                    scheduleRestart(500L)
+                } else {
+                    onVoiceError?.invoke("Speech recognition failed to start: ${e.message ?: "unknown error"}")
+                }
+            }
         }
     }
 

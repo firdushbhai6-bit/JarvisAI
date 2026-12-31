@@ -33,6 +33,7 @@ import com.jarvis.ai.data.security.ScreenAwarenessMode
 import com.jarvis.ai.gemini.JarvisUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +46,7 @@ import kotlin.math.abs
 class JarvisFloatingService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var brainObserverJob: Job? = null
     private lateinit var windowManager: WindowManager
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -286,8 +288,9 @@ class JarvisFloatingService : Service() {
     }
 
     private fun observeBrainState() {
+        brainObserverJob?.cancel()
         val app = application as JarvisApplication
-        serviceScope.launch {
+        brainObserverJob = serviceScope.launch {
             combine(
                 app.brain.uiState,
                 app.voiceEngine.isListening,
