@@ -71,6 +71,7 @@ class JarvisBrain(
         if (text.isBlank()) return
 
         cancelActiveTurn()
+        voiceEngine.holdListeningForBrainTurn()
         requestCancelled = false
 
         activeRequestJob = scope.launch {

@@ -83,11 +83,13 @@ class JarvisVoiceEngine(
     private var identityVerificationJob: Job? = null
     @Volatile
     private var identityEnrollmentInProgress = false
+    @Volatile
+    private var awaitingBrainTurn = false
     private var pendingIdentityTts: CompletableDeferred<Unit>? = null
     private var pendingIdentityTtsId: String? = null
 
     private val restartRunnable = Runnable {
-        if (!identityVerificationInProgress && !identityEnrollmentInProgress && shouldContinueListening() && !_isSpeaking.value && !_isListening.value) {
+        if (!identityVerificationInProgress && !identityEnrollmentInProgress && !awaitingBrainTurn && shouldContinueListening() && !_isSpeaking.value && !_isListening.value) {
             startListening()
         }
     }
@@ -109,7 +111,7 @@ class JarvisVoiceEngine(
         _isBackgroundLoopActive.value = enabled
         mainHandler.removeCallbacks(restartRunnable)
         if (enabled) {
-            if (!identityEnrollmentInProgress && !identityVerificationInProgress && hasMicPermission() && !_isSpeaking.value && !_isListening.value) {
+            if (!identityEnrollmentInProgress && !identityVerificationInProgress && !awaitingBrainTurn && hasMicPermission() && !_isSpeaking.value && !_isListening.value) {
                 startListening()
             }
         } else {
@@ -117,7 +119,14 @@ class JarvisVoiceEngine(
         }
     }
 
+    fun holdListeningForBrainTurn() {
+        awaitingBrainTurn = true
+        mainHandler.removeCallbacks(restartRunnable)
+        stopListening()
+    }
+
     fun resumeListeningAfterTurn() {
+        awaitingBrainTurn = false
         activeConversationUntilMs = System.currentTimeMillis() + CONVERSATION_WINDOW_MS
         if (shouldContinueListening()) {
             scheduleRestart(250L)
@@ -161,6 +170,7 @@ class JarvisVoiceEngine(
                     if (!identityVerificationInProgress) {
                         activeConversationUntilMs = System.currentTimeMillis() + CONVERSATION_WINDOW_MS
                     }
+                    awaitingBrainTurn = false
                     if (!identityVerificationInProgress && !identityEnrollmentInProgress && shouldContinueListening()) {
                         scheduleRestart(240L)
                     }
@@ -178,6 +188,7 @@ class JarvisVoiceEngine(
                         pendingIdentityTts = null
                         pendingIdentityTtsId = null
                     }
+                    awaitingBrainTurn = false
                     if (!identityVerificationInProgress && !identityEnrollmentInProgress && shouldContinueListening()) {
                         scheduleRestart(400L)
                     }
@@ -221,6 +232,7 @@ class JarvisVoiceEngine(
             .replace(Regex("[*#`_]"), "")
             .trim()
         if (clean.isBlank()) {
+            awaitingBrainTurn = false
             if (shouldContinueListening()) scheduleRestart(200L)
             return
         }
@@ -229,6 +241,7 @@ class JarvisVoiceEngine(
             mainHandler.removeCallbacks(restartRunnable)
             stopListening()
             if (!ttsReady) {
+                awaitingBrainTurn = false
                 if (shouldContinueListening()) scheduleRestart(300L)
                 return@post
             }
@@ -293,6 +306,7 @@ class JarvisVoiceEngine(
     }
 
     fun stopSpeaking() {
+        awaitingBrainTurn = false
         bargeInDetector.stop()
         currentUtteranceId = null
         _isSpeaking.value = false
@@ -526,7 +540,11 @@ class JarvisVoiceEngine(
         if (System.currentTimeMillis() < identitySessionUntilMs) {
             identitySessionUntilMs =
                 System.currentTimeMillis() + CONVERSATION_WINDOW_MS
-            onUserSpeechResult?.invoke(command)
+            val callback = onUserSpeechResult
+            if (callback != null) {
+                awaitingBrainTurn = true
+                callback(command)
+            }
             return
         }
 
@@ -565,7 +583,11 @@ class JarvisVoiceEngine(
                 identitySessionUntilMs =
                     System.currentTimeMillis() + CONVERSATION_WINDOW_MS
 
-                onUserSpeechResult?.invoke(command)
+                val callback = onUserSpeechResult
+                if (callback != null) {
+                    awaitingBrainTurn = true
+                    callback(command)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -579,7 +601,7 @@ class JarvisVoiceEngine(
                 if (verificationGeneration == identityVerificationGeneration) {
                     identityVerificationInProgress = false
                     identityVerificationJob = null
-                    if (!identityEnrollmentInProgress && shouldContinueListening()) {
+                    if (!identityEnrollmentInProgress && !awaitingBrainTurn && shouldContinueListening()) {
                         scheduleRestart(500L)
                     }
                 }
@@ -593,6 +615,7 @@ class JarvisVoiceEngine(
         identityVerificationJob = null
         identityVerificationInProgress = false
         identitySessionUntilMs = 0L
+        awaitingBrainTurn = false
         mainHandler.removeCallbacks(restartRunnable)
     }
 
