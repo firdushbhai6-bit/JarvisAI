@@ -288,6 +288,28 @@ object GeminiToolSchema {
             )
         )
 
+
+        declarations.put(
+            fn(
+                name = "get_current_time",
+                description = "Get the Android device current local date, time, and timezone. Always use this for current time or date questions.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "get_world_time",
+                description = "Get current date and time in another city or country. Use the correct IANA timezone ID, such as Asia/Kolkata, Europe/London, America/New_York, Asia/Tokyo, or Australia/Sydney. Pass the requested city and country in location.",
+                props = mapOf(
+                    "timezone" to prop("string", "Valid IANA timezone ID."),
+                    "location" to prop("string", "Human-readable city and country name.")
+                ),
+                required = listOf("timezone")
+            )
+        )
+
         return declarations
     }
 

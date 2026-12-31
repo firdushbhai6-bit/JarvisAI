@@ -28,6 +28,40 @@ class JarvisActionEngine(
     suspend fun execute(call: GeminiToolCall): ToolExecutionResult {
         val args = call.args
         return when (call.name) {
+            "get_current_time" -> {
+                val now = java.time.ZonedDateTime.now()
+                val formatted = now.format(
+                    java.time.format.DateTimeFormatter.ofPattern(
+                        "EEEE, dd MMMM yyyy, hh:mm:ss a z (XXX)",
+                        java.util.Locale.getDefault()
+                    )
+                )
+                ToolExecutionResult(true, "Current device local date and time: $formatted. Timezone: ${now.zone.id}.")
+            }
+
+            "get_world_time" -> {
+                val timezone = args.optString("timezone").trim()
+                val location = args.optString("location").trim()
+                if (timezone.isBlank()) {
+                    ToolExecutionResult(false, "A valid IANA timezone ID is required.")
+                } else {
+                    try {
+                        val zone = java.time.ZoneId.of(timezone)
+                        val now = java.time.ZonedDateTime.now(zone)
+                        val formatted = now.format(
+                            java.time.format.DateTimeFormatter.ofPattern(
+                                "EEEE, dd MMMM yyyy, hh:mm:ss a z (XXX)",
+                                java.util.Locale.getDefault()
+                            )
+                        )
+                        val label = if (location.isBlank()) zone.id else "$location (${zone.id})"
+                        ToolExecutionResult(true, "Current local date and time in $label: $formatted.")
+                    } catch (_: java.time.DateTimeException) {
+                        ToolExecutionResult(false, "Unknown timezone '$timezone'. Use a valid IANA timezone ID.")
+                    }
+                }
+            }
+
             "open_app" -> {
                 val appName = args.optString("app_name")
                 if (appName.isBlank()) ToolExecutionResult(false, "app_name is required.")
