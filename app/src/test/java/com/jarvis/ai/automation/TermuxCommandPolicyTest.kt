@@ -251,6 +251,7 @@ class TermuxCommandPolicyTest {
     fun `explicitly approved safe commands still run without confirmation`() {
         allowed("wc -l notes.txt")
         allowed("sort notes.txt")
+        needsConfirmation("sort -o out.txt notes.txt") // -o overwrites files
         allowed("printf hi")
         allowed("uname -a")
         allowed("true")

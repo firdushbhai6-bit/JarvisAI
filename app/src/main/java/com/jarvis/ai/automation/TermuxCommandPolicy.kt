@@ -185,6 +185,13 @@ object TermuxCommandPolicy {
             else Verdict.RequiresConfirmation("git $sub can modify the repository.")
         }
 
+        // sort is allowlisted for stdout use, but its -o option overwrites files.
+        if (executable == "sort" && tokens.any {
+                it.startsWith("-") && !it.startsWith("--") && it.length > 1 && it.drop(1).contains('o')
+            }) {
+            return Verdict.RequiresConfirmation("sort -o writes/overwrites an output file.")
+        }
+
         if (executable in SENSITIVE) {
             return Verdict.RequiresConfirmation("'$executable' can modify state or execute code.")
         }
