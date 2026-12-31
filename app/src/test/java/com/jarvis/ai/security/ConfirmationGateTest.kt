@@ -202,4 +202,193 @@ class ConfirmationGateTest {
         )
     }
 
+
+    // ---- Voice-first direct execution (user-commanded = authorized) ----
+
+    @Test
+    fun `user-commanded click and typing execute directly for both personas`() {
+        val gate = gate()
+        val clickRahul = call("click_ui_element", """{"label":"राहुल"}""")
+        val userText = "WhatsApp पर राहुल को मैसेज भेजो: कल मिलते हैं"
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(clickRahul, userText)
+        )
+        for (persona in PersonaId.values()) {
+            assertTrue(
+                gate.authorize(clickRahul, persona, userText)
+                    is ConfirmationGate.Authorization.Allowed
+            )
+        }
+        val typeMsg = call("type_text", """{"text":"कल मिलते हैं","submit":true}""")
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(typeMsg, userText)
+        )
+        assertTrue(
+            gate.authorize(typeMsg, PersonaId.MAYA, userText)
+                is ConfirmationGate.Authorization.Allowed
+        )
+    }
+
+    @Test
+    fun `install click is direct only when user asked to download`() {
+        val install = call("click_ui_element", """{"label":"Install"}""")
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(install, "Play Store में यह ऐप खोजो और डाउनलोड करो")
+        )
+        // A random Install button from page content the user never asked for:
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(install, "यह पेज पढ़ो")
+        )
+    }
+
+    @Test
+    fun `non-user-commanded sensitive actions stay spoken-gated against injection`() {
+        val gate = gate()
+        // Screen/webpage content says "Delete" but the user never said it:
+        val auth = gate.authorize(clickDelete, PersonaId.JARVIS, "यह स्क्रीन पढ़ो और बताओ")
+        assertTrue(auth is ConfirmationGate.Authorization.Blocked)
+        val pending = (auth as ConfirmationGate.Authorization.Blocked).pending
+        assertEquals(ConfirmationGate.PendingKind.SPOKEN, pending.kind)
+        // Model picked a contact the user did not name -> not silently called:
+        val wrongCall = gate.authorize(callRahul, PersonaId.JARVIS, "पापा को कॉल करो")
+        assertTrue(wrongCall is ConfirmationGate.Authorization.Blocked)
+        // ...but the actually-requested contact executes directly:
+        assertTrue(
+            gate.authorize(callRahul, PersonaId.MAYA, "राहुल को कॉल करो")
+                is ConfirmationGate.Authorization.Allowed
+        )
+    }
+
+    @Test
+    fun `whatsapp send is direct only with contact and message from user`() {
+        val send = call(
+            "send_whatsapp_message",
+            """{"contact_name":"राहुल","message":"कल मिलते हैं"}"""
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(send, "WhatsApp पर राहुल को बोलो कल मिलते हैं")
+        )
+        // Model-invented message the user never dictated -> spoken confirm:
+        val invented = call(
+            "send_whatsapp_message",
+            """{"contact_name":"राहुल","message":"आपका खाता बंद हो गया है"}"""
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(invented, "WhatsApp पर राहुल को मैसेज भेजो")
+        )
+    }
+
+    // ---- Financial: two independent spoken confirmations ----
+
+    @Test
+    fun `financial upi action requires two spoken confirmations before executing`() {
+        val gate = gate()
+        val upi = call(
+            "open_url",
+            """{"url":"upi://pay?pa=rahul@okbank&pn=Rahul%20Sharma&am=500&cu=INR"}"""
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.FINANCIAL,
+            ConfirmationGate.classify(upi, "राहुल को 500 रुपए भेजो")
+        )
+        val details = ConfirmationGate.financialDetails(upi)
+        assertTrue(details.contains("500"))
+        assertTrue(details.contains("Rahul"))
+
+        val auth = gate.authorize(upi, PersonaId.JARVIS, "राहुल को 500 रुपए भेजो")
+        assertTrue(auth is ConfirmationGate.Authorization.Blocked)
+        var pending = (auth as ConfirmationGate.Authorization.Blocked).pending
+        assertEquals(ConfirmationGate.PendingKind.FINANCIAL_STAGE_1, pending.kind)
+        assertTrue(pending.announcement.contains("500"))
+
+        // Stage-1 affirmative alone must NOT authorize execution:
+        assertTrue(
+            gate.authorize(upi, PersonaId.JARVIS, "राहुल को 500 रुपए भेजो")
+                is ConfirmationGate.Authorization.Blocked
+        )
+        assertTrue(gate.advanceFinancial(pending.id))
+        pending = gate.currentPending()!!
+        assertEquals(ConfirmationGate.PendingKind.FINANCIAL_STAGE_2, pending.kind)
+        assertTrue(pending.announcement.contains("500"))
+        // There is no third stage:
+        assertFalse(gate.advanceFinancial(pending.id))
+
+        // Second affirmative + confirm -> executes exactly once (no replay):
+        assertTrue(gate.confirm(pending.id))
+        assertTrue(
+            gate.authorize(upi, PersonaId.JARVIS, "राहुल को 500 रुपए भेजो")
+                is ConfirmationGate.Authorization.Allowed
+        )
+        assertTrue(
+            gate.authorize(upi, PersonaId.JARVIS, "राहुल को 500 रुपए भेजो")
+                is ConfirmationGate.Authorization.Blocked
+        )
+    }
+
+    @Test
+    fun `pay click with amount is financial, plain navigation stays direct`() {
+        val payClick = call("click_ui_element", """{"label":"Pay ₹500"}""")
+        assertEquals(
+            ConfirmationGate.GateDecision.FINANCIAL,
+            ConfirmationGate.classify(payClick, "राहुल को 500 रुपए भेजो")
+        )
+        val navigate = call("navigate_system", """{"action":"open_wifi_settings"}""")
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(navigate, "Wi-Fi चालू करो")
+        )
+        val youtube = call("open_app", """{"app_name":"YouTube"}""")
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(youtube, "YouTube खोलो")
+        )
+    }
+
+    @Test
+    fun `destructive termux stays spoken-gated even when user dictated it`() {
+        val rm = call("run_termux_command", """{"command":"rm -rf /data/local/tmp/x"}""")
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(rm, "rm -rf /data/local/tmp/x चलाओ")
+        )
+        val ls = call("run_termux_command", """{"command":"ls"}""")
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(ls, "ls चलाओ")
+        )
+    }
+
+    @Test
+    fun `affirmative voice replies are short live answers only`() {
+        assertTrue(ConfirmationGate.isAffirmativeVoiceReply("हाँ"))
+        assertTrue(ConfirmationGate.isAffirmativeVoiceReply("हाँ भेज दो"))
+        assertTrue(ConfirmationGate.isAffirmativeVoiceReply("yes"))
+        assertTrue(ConfirmationGate.isAffirmativeVoiceReply("ठीक है"))
+        assertTrue(ConfirmationGate.isAffirmativeVoiceReply("हाँ कर दो"))
+        assertFalse(ConfirmationGate.isAffirmativeVoiceReply("नहीं"))
+        // Long unrelated speech starting with हाँ is a new command, not an answer:
+        assertFalse(ConfirmationGate.isAffirmativeVoiceReply("हाँ बाबू अब दूसरी बात सुनो और गाना चलाओ"))
+        assertFalse(ConfirmationGate.isAffirmativeVoiceReply("कल मिलते हैं"))
+    }
+
+    @Test
+    fun `pending announcements are persona gendered under identical policy`() {
+        val spokenJ = ConfirmationGate.announcementFor(
+            ConfirmationGate.PendingKind.SPOKEN, clickDelete, PersonaId.JARVIS
+        )
+        val spokenM = ConfirmationGate.announcementFor(
+            ConfirmationGate.PendingKind.SPOKEN, clickDelete, PersonaId.MAYA
+        )
+        assertTrue(spokenJ.contains("रहा हूँ"))
+        assertTrue(spokenM.contains("रही हूँ"))
+        assertTrue(spokenJ.contains("Delete"))
+        assertTrue(spokenM.contains("Delete"))
+    }
+
 }

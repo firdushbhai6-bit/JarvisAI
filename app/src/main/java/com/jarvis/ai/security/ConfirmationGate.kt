@@ -1,5 +1,6 @@
 package com.jarvis.ai.security
 
+import com.jarvis.ai.automation.TermuxCommandPolicy
 import com.jarvis.ai.gemini.GeminiToolCall
 import com.jarvis.ai.persona.PersonaId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,11 +21,29 @@ import java.util.UUID
  * via JarvisBrain, or the HUD confirm button). Statements by the model,
  * screen/webpage/memory content, or tool outputs can never create a
  * confirmation. Confirmations are single-use and expire.
+ *
+ * Voice-first execution policy (both personas identically):
+ *  - DIRECT: ordinary tools, and sensitive tools the user explicitly
+ *    commanded in their current utterance (provenance heuristics in
+ *    [userCommandAuthorizes]) execute immediately -- no popup, no tap.
+ *  - SPOKEN_CONFIRM: sensitive actions NOT clearly user-commanded (e.g.
+ *    derived from screen/web content) ask ONE spoken question; the stored
+ *    exact call runs only on an affirmative voice reply.
+ *  - FINANCIAL: money actions always require TWO independent spoken
+ *    confirmations with details announced (see [advanceFinancial]).
+ * Destructive Termux commands always stay SPOKEN_CONFIRM, even when the
+ * user dictated them, because a misheard shell command is unrecoverable.
  */
 class ConfirmationGate(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val ttlMs: Long = DEFAULT_TTL_MS
 ) {
+    /** Why a pending confirmation exists (drives the spoken prompts). */
+    enum class PendingKind { SPOKEN, FINANCIAL_STAGE_1, FINANCIAL_STAGE_2 }
+
+    /** Execution-layer classification for one tool call. */
+    enum class GateDecision { DIRECT, SPOKEN_CONFIRM, FINANCIAL }
+
     data class Pending(
         val id: String,
         val toolName: String,
@@ -33,7 +52,9 @@ class ConfirmationGate(
         val persona: PersonaId,
         val toolCall: GeminiToolCall,
         val createdAtMs: Long,
-        val expiresAtMs: Long
+        val expiresAtMs: Long,
+        val kind: PendingKind = PendingKind.SPOKEN,
+        val announcement: String = ""
     )
 
     sealed interface Authorization {
@@ -62,14 +83,18 @@ class ConfirmationGate(
 
     /**
      * Authorizes [call] (which [persona] requested) for execution.
-     * Non-sensitive tools are always Allowed. Sensitive tools require a
-     * previously confirmed fingerprint for these exact arguments; a
-     * successful authorization consumes that confirmation (no replay).
+     * A previously voice-confirmed exact call is Allowed once (single-use,
+     * no replay). Otherwise [classify] decides: DIRECT runs immediately;
+     * SPOKEN_CONFIRM / FINANCIAL block until spoken confirmation(s) arrive
+     * through JarvisBrain's trusted live-user-turn path.
+     * [userCommandText] is the user's current utterance (provenance).
      */
     @Synchronized
-    fun authorize(call: GeminiToolCall, persona: PersonaId): Authorization {
-        if (!requiresConfirmation(call)) return Authorization.Allowed
-
+    fun authorize(
+        call: GeminiToolCall,
+        persona: PersonaId,
+        userCommandText: String = ""
+    ): Authorization {
         val fingerprint = fingerprint(call)
         val now = nowMs()
         val confirmedExpiry = confirmedFingerprints[fingerprint]
@@ -79,11 +104,19 @@ class ConfirmationGate(
             // expired confirmation: fall through and require a fresh one
         }
 
+        val decision = classify(call, userCommandText)
+        if (decision == GateDecision.DIRECT) return Authorization.Allowed
+
         val existing = currentPending()
         if (existing != null && existing.argsFingerprint == fingerprint) {
             return Authorization.Blocked(existing)
         }
 
+        val kind = if (decision == GateDecision.FINANCIAL) {
+            PendingKind.FINANCIAL_STAGE_1
+        } else {
+            PendingKind.SPOKEN
+        }
         val pending = Pending(
             id = UUID.randomUUID().toString(),
             toolName = call.name,
@@ -92,10 +125,30 @@ class ConfirmationGate(
             persona = persona,
             toolCall = call,
             createdAtMs = now,
-            expiresAtMs = now + ttlMs
+            expiresAtMs = now + ttlMs,
+            kind = kind,
+            announcement = announcementFor(kind, call, persona)
         )
         _pending.value = pending
         return Authorization.Blocked(pending)
+    }
+
+    /**
+     * Financial two-step flow, step 1 -> 2: after the FIRST affirmative
+     * voice reply, the pending entry advances to stage 2 (details are
+     * announced again by the caller). Only a second affirmative reply
+     * followed by [confirm] authorizes execution. Returns false unless
+     * [pendingId] is the live stage-1 financial pending.
+     */
+    @Synchronized
+    fun advanceFinancial(pendingId: String): Boolean {
+        val pending = currentPending() ?: return false
+        if (pending.id != pendingId || pending.kind != PendingKind.FINANCIAL_STAGE_1) return false
+        _pending.value = pending.copy(
+            kind = PendingKind.FINANCIAL_STAGE_2,
+            announcement = announcementFor(PendingKind.FINANCIAL_STAGE_2, pending.toolCall, pending.persona)
+        )
+        return true
     }
 
     /**
@@ -195,6 +248,182 @@ class ConfirmationGate(
             }
         }
 
+        // ---- Voice-first classification (both personas, identical policy) ----
+
+        private val AMOUNT_REGEX = Regex(
+            "(₹|rs\\.?|inr|रुपये|रुपया)\\s*\\d[\\d,]*(\\.\\d{1,2})?|\\d[\\d,]*(\\.\\d{1,2})?\\s*(₹|रुपये|रुपया|rs\\.?|inr)",
+            RegexOption.IGNORE_CASE
+        )
+        private val PAY_WORD_REGEX = Regex("(?i)\\b(pay|upi|transfer)\\b|payment|send money")
+
+        private fun argsHaystacks(call: GeminiToolCall): List<String> {
+            val args = call.args
+            return listOf("url", "label", "text", "message", "query", "command")
+                .map { args.optString(it) }
+                .filter { it.isNotBlank() }
+        }
+
+        /**
+         * Financial actions always require TWO spoken confirmations:
+         * UPI links (any tool), and automation carrying an amount together
+         * with a payment word. Opening a payment app alone moves no money
+         * and stays an ordinary (direct) action; the actual pay step hits
+         * this check. Android/provider security (UPI PIN etc.) still applies.
+         */
+        fun isFinancial(call: GeminiToolCall): Boolean {
+            val joined = argsHaystacks(call).joinToString(" ").lowercase()
+            if (joined.contains("upi://")) return true
+            val amountHit = AMOUNT_REGEX.containsMatchIn(joined)
+            val payHit = PAY_WORD_REGEX.containsMatchIn(joined) ||
+                joined.contains("भुगतान") || joined.contains("पेमेंट")
+            return amountHit && payHit
+        }
+
+        /** Hindi noun phrase announced before financial confirmations. */
+        fun financialDetails(call: GeminiToolCall): String {
+            val source = argsHaystacks(call).firstOrNull { it.contains("upi://") }
+            if (source != null) {
+                val query = source.substringAfter("?", "")
+                val params = query.split("&").mapNotNull { pair ->
+                    val idx = pair.indexOf('=')
+                    if (idx <= 0) null else pair.substring(0, idx) to pair.substring(idx + 1)
+                }.toMap()
+                fun decoded(v: String?): String? = v?.let {
+                    runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
+                }?.ifBlank { null }
+                val amount = decoded(params["am"])
+                val who = decoded(params["pn"]) ?: decoded(params["pa"])
+                return when {
+                    amount != null && who != null -> "₹$amount $who को भेजना"
+                    amount != null -> "₹$amount का भुगतान"
+                    who != null -> "$who को UPI भुगतान"
+                    else -> "UPI भुगतान"
+                }
+            }
+            val amount = AMOUNT_REGEX.find(argsHaystacks(call).joinToString(" "))?.value?.trim()
+            return if (amount != null) "$amount का भुगतान करना" else summarize(call)
+        }
+
+        /**
+         * Pure classification. Financial first (never direct, even when
+         * user-commanded); destructive Termux always spoken-confirm;
+         * sensitive tools execute directly ONLY when the user's current
+         * utterance clearly commanded that exact target/content
+         * ([userCommandAuthorizes]); everything else sensitive asks one
+         * spoken question. No persona input: identical policy for both.
+         */
+        fun classify(call: GeminiToolCall, userCommandText: String): GateDecision {
+            if (isFinancial(call)) return GateDecision.FINANCIAL
+            if (call.name == "run_termux_command") {
+                return when (TermuxCommandPolicy.classify(call.args.optString("command"))) {
+                    TermuxCommandPolicy.Verdict.Allowed -> GateDecision.DIRECT
+                    else -> GateDecision.SPOKEN_CONFIRM // Rejected never reaches the gate
+                }
+            }
+            if (call.name == "write_termux_file") return GateDecision.SPOKEN_CONFIRM
+            if (!requiresConfirmation(call)) return GateDecision.DIRECT
+            return if (userCommandAuthorizes(call, userCommandText)) {
+                GateDecision.DIRECT
+            } else {
+                GateDecision.SPOKEN_CONFIRM
+            }
+        }
+
+        private fun tokensOf(text: String): List<String> =
+            text.lowercase()
+                .replace(Regex("[^\\p{L}\\p{M}\\p{N} ]"), " ")
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+
+        private val SYNONYM_GROUPS: List<Set<String>> = listOf(
+            setOf("install", "download", "get", "इंस्टॉल", "डाउनलोड", "प्राप्त"),
+            setOf("send", "भेजो", "भेजें", "भेज"),
+            setOf("open", "play", "खोलो", "खोलें", "चलाओ", "चलाएं", "बजाओ", "खोल"),
+            setOf("call", "कॉल", "बुलाओ", "लगाओ")
+        )
+
+        /**
+         * Provenance heuristic: did the user's CURRENT utterance clearly
+         * command this exact sensitive action? The action's target (contact
+         * name, clicked label, dictated text) must visibly come from the
+         * user's own words. Content-derived actions (screen/webpage text
+         * the user never said) do not match and stay spoken-confirm gated,
+         * which is what keeps prompt injection from executing by itself.
+         * Conservative by design: paraphrase misses fall back to one spoken
+         * question, never to a popup.
+         */
+        fun userCommandAuthorizes(call: GeminiToolCall, userCommandText: String): Boolean {
+            val args = call.args
+            val userTokens = tokensOf(userCommandText).toSet()
+            if (userTokens.isEmpty()) return false
+            fun significant(t: String) = t.length >= 2
+            fun anyOf(text: String): Boolean =
+                tokensOf(text).any { significant(it) && it in userTokens }
+            fun majorityOf(text: String): Boolean {
+                val toks = tokensOf(text).filter { significant(it) }
+                if (toks.isEmpty()) return false
+                val hits = toks.count { it in userTokens }
+                return hits * 2 >= toks.size
+            }
+            fun conceptHit(text: String): Boolean {
+                val toks = tokensOf(text).toSet()
+                return SYNONYM_GROUPS.any { group ->
+                    toks.any { it in group } && userTokens.any { it in group }
+                }
+            }
+            return when (call.name) {
+                "make_call" -> anyOf(args.optString("contact_name"))
+                "send_whatsapp_message" -> {
+                    val msg = args.optString("message")
+                    val shortMsg = tokensOf(msg).count { significant(it) } <= 3
+                    anyOf(args.optString("contact_name")) &&
+                        (majorityOf(msg) || (shortMsg && anyOf(msg)))
+                }
+                "click_ui_element" -> {
+                    val label = args.optString("label")
+                    anyOf(label) || conceptHit(label)
+                }
+                "type_text" -> {
+                    val text = args.optString("text")
+                    val shortText = tokensOf(text).count { significant(it) } <= 3
+                    majorityOf(text) || (shortText && anyOf(text))
+                }
+                else -> false
+            }
+        }
+
+        /**
+         * Deterministic spoken prompt for a pending confirmation, in the
+         * pending persona's voice gender (JARVIS masculine, MAYA feminine)
+         * and Hindi-first. Financial prompts always carry the exact details.
+         */
+        fun announcementFor(kind: PendingKind, call: GeminiToolCall, persona: PersonaId): String {
+            val maya = persona == PersonaId.MAYA
+            return when (kind) {
+                PendingKind.SPOKEN -> if (maya) {
+                    "बाबू, मैं यह करने जा रही हूँ: ${summarize(call)}। क्या आगे बढ़ूँ? हाँ कहो तो करूँगी।"
+                } else {
+                    "सर, मैं यह करने जा रहा हूँ: ${summarize(call)}। क्या आगे बढ़ूँ? हाँ कहें तो करूँगा।"
+                }
+                PendingKind.FINANCIAL_STAGE_1 -> {
+                    val d = financialDetails(call)
+                    if (maya) {
+                        "रुको बाबू — यह पैसों वाला काम है: आप $d चाहते हैं। क्या मैं आगे बढ़ूँ?"
+                    } else {
+                        "सर, यह पैसों वाला काम है: आप $d चाहते हैं। क्या मैं आगे बढ़ूँ?"
+                    }
+                }
+                PendingKind.FINANCIAL_STAGE_2 -> {
+                    val d = financialDetails(call)
+                    if (maya) {
+                        "एक बार फिर पुष्टि करो बाबू — $d ही है ना? हाँ कहो तो आगे बढ़ूँगी।"
+                    } else {
+                        "एक बार फिर पुष्टि करें सर — $d ही है ना? हाँ कहें तो आगे बढ़ूँगा।"
+                    }
+                }
+            }
+        }
+
         // ---- Trusted-path confirmation phrases (user's own voice/text) ----
 
         private val CONFIRM_PHRASES = listOf(
@@ -213,6 +442,27 @@ class ConfirmationGate(
             val t = text.trim().trimEnd('.', '!', '?', ',').lowercase()
             // Bare "yes/हाँ" alone is too weak — explicit confirm wording is required.
             return CONFIRM_PHRASES.any { phrase ->
+                t == phrase || t.startsWith("$phrase ") || t.startsWith("$phrase,")
+            }
+        }
+
+        private val AFFIRMATIVE_PHRASES = CONFIRM_PHRASES + listOf(
+            "हाँ", "हां", "yes", "yeah", "yep", "ok", "okay", "ठीक है", "ठीक",
+            "हाँ भेज दो", "भेज दो", "हाँ करो", "करो"
+        )
+
+        /**
+         * Short spoken ANSWERS to a pending spoken confirmation, e.g. bare
+         * "हाँ" / "हाँ भेज दो". Long utterances never count (a stray "हाँ
+         * बाबू अब दूसरी बात सुनो" is a new command, not an answer), so a
+         * pending action can never be triggered by unrelated speech.
+         * Only ever fed with the user's own live utterance by JarvisBrain.
+         */
+        fun isAffirmativeVoiceReply(text: String): Boolean {
+            val t = text.trim().trimEnd('.', '!', '?', ',').lowercase()
+            if (t.isEmpty()) return false
+            if (tokensOf(t).size > 4) return false
+            return AFFIRMATIVE_PHRASES.any { phrase ->
                 t == phrase || t.startsWith("$phrase ") || t.startsWith("$phrase,")
             }
         }
