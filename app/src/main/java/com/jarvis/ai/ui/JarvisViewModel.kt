@@ -25,8 +25,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CancellationException
 
 class JarvisViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -74,128 +72,6 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isResearching = MutableStateFlow(false)
     val isResearching: StateFlow<Boolean> = _isResearching.asStateFlow()
-
-    private val _voiceProfileExists = MutableStateFlow(false)
-    val voiceProfileExists: StateFlow<Boolean> = _voiceProfileExists.asStateFlow()
-
-    private val _voiceEnrollmentBusy = MutableStateFlow(false)
-    val voiceEnrollmentBusy: StateFlow<Boolean> = _voiceEnrollmentBusy.asStateFlow()
-
-    private val _voiceEnrollmentPrompt = MutableStateFlow("")
-    val voiceEnrollmentPrompt: StateFlow<String> = _voiceEnrollmentPrompt.asStateFlow()
-
-    private val _voiceEnrollmentWaiting = MutableStateFlow(false)
-    val voiceEnrollmentWaiting: StateFlow<Boolean> = _voiceEnrollmentWaiting.asStateFlow()
-
-    private val _voiceEnrollmentRecording = MutableStateFlow(false)
-    val voiceEnrollmentRecording: StateFlow<Boolean> = _voiceEnrollmentRecording.asStateFlow()
-
-    private val _voiceEnrollmentProgress = MutableStateFlow(0)
-    val voiceEnrollmentProgress: StateFlow<Int> = _voiceEnrollmentProgress.asStateFlow()
-
-    private val _voiceEnrollmentStatus = MutableStateFlow("")
-    val voiceEnrollmentStatus: StateFlow<String> = _voiceEnrollmentStatus.asStateFlow()
-
-    private var enrollmentPromptGate: CompletableDeferred<Unit>? = null
-
-    init {
-        refreshVoiceProfileStatus()
-    }
-
-    fun refreshVoiceProfileStatus() {
-        viewModelScope.launch {
-            try {
-                _voiceProfileExists.value =
-                    app.speakerIdentityManager.hasStoredProfile()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                _voiceProfileExists.value = false
-            }
-        }
-    }
-
-    fun startVoiceEnrollment() {
-        if (_voiceEnrollmentBusy.value) return
-
-        viewModelScope.launch {
-            _voiceEnrollmentBusy.value = true
-            _voiceEnrollmentProgress.value = 0
-            _voiceEnrollmentStatus.value = "Preparing secure voice enrollment..."
-            try {
-                app.voiceEngine.beginVoiceEnrollment()
-                app.voiceEngine.resetIdentitySession()
-                app.voiceEngine.stopListening()
-                app.voiceEngine.stopSpeaking()
-                app.speakerIdentityManager.enroll(
-                    promptAndWait = { prompt ->
-                        val gate = CompletableDeferred<Unit>()
-                        enrollmentPromptGate = gate
-                        _voiceEnrollmentPrompt.value = prompt
-                        _voiceEnrollmentRecording.value = false
-                        _voiceEnrollmentWaiting.value = true
-                        _voiceEnrollmentStatus.value = "Tap START RECORDING, then speak the displayed sentence."
-                        try {
-                            gate.await()
-                        } finally {
-                            enrollmentPromptGate = null
-                            _voiceEnrollmentWaiting.value = false
-                        }
-                    },
-                    onProgress = { completed, total ->
-                        _voiceEnrollmentProgress.value = completed
-                        _voiceEnrollmentRecording.value = false
-                        _voiceEnrollmentPrompt.value = ""
-                        _voiceEnrollmentStatus.value = "Voice samples: $completed / $total"
-                    },
-                    onRecordingStateChanged = { recording ->
-                        _voiceEnrollmentRecording.value = recording
-                        _voiceEnrollmentStatus.value = if (recording) {
-                            "Recording now — speak naturally."
-                        } else {
-                            "Recording finished — processing voice sample."
-                        }
-                    }
-                )
-                _voiceProfileExists.value = app.speakerIdentityManager.hasStoredProfile()
-                _voiceEnrollmentStatus.value = "Voice profile encrypted and saved successfully."
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                _voiceEnrollmentStatus.value =
-                    "Enrollment failed: ${error.message ?: "Unknown error"}"
-            } finally {
-                app.voiceEngine.endVoiceEnrollment()
-                enrollmentPromptGate = null
-                _voiceEnrollmentPrompt.value = ""
-                _voiceEnrollmentWaiting.value = false
-                _voiceEnrollmentRecording.value = false
-                _voiceEnrollmentBusy.value = false
-            }
-        }
-    }
-
-    fun confirmVoiceEnrollmentSample() {
-        enrollmentPromptGate?.complete(Unit)
-    }
-
-    fun resetVoiceProfile() {
-        if (_voiceEnrollmentBusy.value) return
-        viewModelScope.launch {
-            try {
-                app.voiceEngine.resetIdentitySession()
-                app.speakerIdentityManager.resetProfile()
-                _voiceProfileExists.value = false
-                _voiceEnrollmentProgress.value = 0
-                _voiceEnrollmentStatus.value = "Saved voice profile reset."
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                _voiceEnrollmentStatus.value =
-                    "Could not reset voice profile: ${error.message ?: "Unknown error"}"
-            }
-        }
-    }
 
     fun sendTextMessage(text: String) {
         app.brain.submitUserQuery(text, speakReply = true)

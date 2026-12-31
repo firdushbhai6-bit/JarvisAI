@@ -15,15 +15,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
 import com.jarvis.ai.data.security.SecureConfigStore
-import com.jarvis.ai.voice.SpeakerIdentityManager
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,8 +31,7 @@ data class VoiceInfoItem(
 class JarvisVoiceEngine(
     private val context: Context,
     private val configStore: SecureConfigStore,
-    private val scope: CoroutineScope,
-    private val speakerIdentityManager: SpeakerIdentityManager
+    private val scope: CoroutineScope
 ) : TextToSpeech.OnInitListener {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -74,22 +65,9 @@ class JarvisVoiceEngine(
     private var isAppInForeground: Boolean = true
     @Volatile
     private var activeConversationUntilMs: Long = 0L
-    @Volatile
-    private var identitySessionUntilMs: Long = 0L
-    @Volatile
-    private var identityVerificationInProgress = false
-    @Volatile
-    private var identityVerificationGeneration = 0L
-    private var identityVerificationJob: Job? = null
-    @Volatile
-    private var identityEnrollmentInProgress = false
-    @Volatile
-    private var awaitingBrainTurn = false
-    private var pendingIdentityTts: CompletableDeferred<Unit>? = null
-    private var pendingIdentityTtsId: String? = null
 
     private val restartRunnable = Runnable {
-        if (!identityVerificationInProgress && !identityEnrollmentInProgress && !awaitingBrainTurn && shouldContinueListening() && !_isSpeaking.value && !_isListening.value) {
+        if (shouldContinueListening() && !_isSpeaking.value && !_isListening.value) {
             startListening()
         }
     }
@@ -111,7 +89,7 @@ class JarvisVoiceEngine(
         _isBackgroundLoopActive.value = enabled
         mainHandler.removeCallbacks(restartRunnable)
         if (enabled) {
-            if (!identityEnrollmentInProgress && !identityVerificationInProgress && !awaitingBrainTurn && hasMicPermission() && !_isSpeaking.value && !_isListening.value) {
+            if (hasMicPermission() && !_isSpeaking.value && !_isListening.value) {
                 startListening()
             }
         } else {
@@ -119,14 +97,7 @@ class JarvisVoiceEngine(
         }
     }
 
-    fun holdListeningForBrainTurn() {
-        awaitingBrainTurn = true
-        mainHandler.removeCallbacks(restartRunnable)
-        stopListening()
-    }
-
     fun resumeListeningAfterTurn() {
-        awaitingBrainTurn = false
         activeConversationUntilMs = System.currentTimeMillis() + CONVERSATION_WINDOW_MS
         if (shouldContinueListening()) {
             scheduleRestart(250L)
@@ -151,7 +122,7 @@ class JarvisVoiceEngine(
                 override fun onStart(utteranceId: String?) {
                     if (utteranceId != currentUtteranceId) return
                     _isSpeaking.value = true
-                    if (!identityVerificationInProgress && configStore.bargeInEnabled && hasMicPermission()) {
+                    if (configStore.bargeInEnabled && hasMicPermission()) {
                         bargeInDetector.start {
                             handleBargeIn()
                         }
@@ -162,34 +133,17 @@ class JarvisVoiceEngine(
                     if (utteranceId != currentUtteranceId) return
                     bargeInDetector.stop()
                     _isSpeaking.value = false
-                    if (pendingIdentityTtsId == utteranceId) {
-                        pendingIdentityTts?.complete(Unit)
-                        pendingIdentityTts = null
-                        pendingIdentityTtsId = null
-                    }
-                    if (!identityVerificationInProgress) {
-                        activeConversationUntilMs = System.currentTimeMillis() + CONVERSATION_WINDOW_MS
-                    }
-                    awaitingBrainTurn = false
-                    if (!identityVerificationInProgress && !identityEnrollmentInProgress && shouldContinueListening()) {
+                    activeConversationUntilMs = System.currentTimeMillis() + CONVERSATION_WINDOW_MS
+                    if (shouldContinueListening()) {
                         scheduleRestart(240L)
                     }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    if (utteranceId != currentUtteranceId) return
                     bargeInDetector.stop()
                     _isSpeaking.value = false
-                    if (pendingIdentityTtsId == utteranceId) {
-                        pendingIdentityTts?.completeExceptionally(
-                            IllegalStateException("Voice prompt playback failed")
-                        )
-                        pendingIdentityTts = null
-                        pendingIdentityTtsId = null
-                    }
-                    awaitingBrainTurn = false
-                    if (!identityVerificationInProgress && !identityEnrollmentInProgress && shouldContinueListening()) {
+                    if (shouldContinueListening()) {
                         scheduleRestart(400L)
                     }
                 }
@@ -232,7 +186,6 @@ class JarvisVoiceEngine(
             .replace(Regex("[*#`_]"), "")
             .trim()
         if (clean.isBlank()) {
-            awaitingBrainTurn = false
             if (shouldContinueListening()) scheduleRestart(200L)
             return
         }
@@ -241,7 +194,6 @@ class JarvisVoiceEngine(
             mainHandler.removeCallbacks(restartRunnable)
             stopListening()
             if (!ttsReady) {
-                awaitingBrainTurn = false
                 if (shouldContinueListening()) scheduleRestart(300L)
                 return@post
             }
@@ -252,61 +204,7 @@ class JarvisVoiceEngine(
         }
     }
 
-    private suspend fun speakIdentityPromptAndWait(prompt: String) {
-        check(ttsReady) { "Text-to-speech is not ready; identity verification cannot continue." }
-        check(prompt.isNotBlank()) { "Identity prompt cannot be blank." }
-
-        val completion = CompletableDeferred<Unit>(currentCoroutineContext()[Job])
-        val utteranceId = "identity-${UUID.randomUUID()}"
-
-        mainHandler.post {
-            if (!completion.isActive) return@post
-            mainHandler.removeCallbacks(restartRunnable)
-            bargeInDetector.stop()
-            runCatching { speechRecognizer?.stopListening() }
-            destroyRecognizer()
-            _isListening.value = false
-
-            pendingIdentityTts = completion
-            pendingIdentityTtsId = utteranceId
-            currentUtteranceId = utteranceId
-
-            val result = tts?.speak(
-                prompt,
-                TextToSpeech.QUEUE_FLUSH,
-                null,
-                utteranceId
-            ) ?: TextToSpeech.ERROR
-
-            if (result == TextToSpeech.ERROR) {
-                completion.completeExceptionally(
-                    IllegalStateException("Identity prompt could not be spoken.")
-                )
-            }
-        }
-
-        try {
-            withTimeout(30_000L) {
-                completion.await()
-            }
-        } finally {
-            mainHandler.post {
-                if (pendingIdentityTtsId == utteranceId) {
-                    pendingIdentityTts = null
-                    pendingIdentityTtsId = null
-                }
-                if (currentUtteranceId == utteranceId) {
-                    currentUtteranceId = null
-                    bargeInDetector.stop()
-                    runCatching { tts?.stop() }
-                    _isSpeaking.value = false
-                }
-            }
-        }
-    }
-
     fun stopSpeaking() {
-        awaitingBrainTurn = false
         bargeInDetector.stop()
         currentUtteranceId = null
         _isSpeaking.value = false
@@ -316,9 +214,7 @@ class JarvisVoiceEngine(
     }
 
     private fun handleBargeIn() {
-        if (identityVerificationInProgress || identityEnrollmentInProgress) return
         mainHandler.post {
-            if (identityVerificationInProgress || identityEnrollmentInProgress) return@post
             stopSpeaking()
             activeConversationUntilMs = System.currentTimeMillis() + CONVERSATION_WINDOW_MS
             onBargeInInterrupt?.invoke()
@@ -329,14 +225,12 @@ class JarvisVoiceEngine(
     }
 
     fun startListening() {
-        if (identityVerificationInProgress || identityEnrollmentInProgress || awaitingBrainTurn) return
         if (!hasMicPermission()) {
             _isBackgroundLoopActive.value = false
             onVoiceError?.invoke("Microphone permission is required for voice commands.")
             return
         }
         mainHandler.post {
-            if (identityVerificationInProgress || identityEnrollmentInProgress || awaitingBrainTurn) return@post
             mainHandler.removeCallbacks(restartRunnable)
             if (_isSpeaking.value) {
                 stopSpeaking()
@@ -443,7 +337,6 @@ class JarvisVoiceEngine(
                         if (isEmergencyStopPhrase(partial)) {
                             stopSpeaking()
                             stopListening()
-                            cancelIdentityVerification()
                             onEmergencyStop?.invoke()
                         }
                     }
@@ -511,7 +404,6 @@ class JarvisVoiceEngine(
             stopSpeaking()
             stopListening()
             _isBackgroundLoopActive.value = false
-            cancelIdentityVerification()
             onEmergencyStop?.invoke()
             return
         }
@@ -535,109 +427,7 @@ class JarvisVoiceEngine(
             return
         }
 
-        val command = cleaned.ifBlank { spoken }
-
-        if (System.currentTimeMillis() < identitySessionUntilMs) {
-            identitySessionUntilMs =
-                System.currentTimeMillis() + CONVERSATION_WINDOW_MS
-            val callback = onUserSpeechResult
-            if (callback != null) {
-                awaitingBrainTurn = true
-                callback(command)
-            }
-            return
-        }
-
-        if (identityVerificationInProgress) return
-
-        identityVerificationInProgress = true
-        identitySessionUntilMs = 0L
-        stopListening()
-        stopSpeaking()
-
-        val verificationGeneration = identityVerificationGeneration + 1L
-        identityVerificationGeneration = verificationGeneration
-
-        identityVerificationJob = scope.launch {
-            try {
-                val result = speakerIdentityManager.authenticate { prompt ->
-                    speakIdentityPromptAndWait(prompt)
-                }
-
-                currentCoroutineContext().ensureActive()
-                if (verificationGeneration != identityVerificationGeneration ||
-                    !identityVerificationInProgress
-                ) return@launch
-
-                if (!result.accepted) {
-                    throw SecurityException(
-                        "Voice verification rejected (similarity: ${"%.2f".format(Locale.US, result.similarity)})."
-                    )
-                }
-
-                currentCoroutineContext().ensureActive()
-                if (verificationGeneration != identityVerificationGeneration) {
-                    return@launch
-                }
-
-                identitySessionUntilMs =
-                    System.currentTimeMillis() + CONVERSATION_WINDOW_MS
-
-                val callback = onUserSpeechResult
-                if (callback != null) {
-                    awaitingBrainTurn = true
-                    callback(command)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (verificationGeneration == identityVerificationGeneration) {
-                    identitySessionUntilMs = 0L
-                    onVoiceError?.invoke(
-                        "Voice verification failed: ${e.message ?: "identity not confirmed"}"
-                    )
-                }
-            } finally {
-                if (verificationGeneration == identityVerificationGeneration) {
-                    identityVerificationInProgress = false
-                    identityVerificationJob = null
-                    if (!identityEnrollmentInProgress && !awaitingBrainTurn && shouldContinueListening()) {
-                        scheduleRestart(500L)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun cancelIdentityVerification() {
-        identityVerificationGeneration += 1L
-        identityVerificationJob?.cancel()
-        identityVerificationJob = null
-        identityVerificationInProgress = false
-        identitySessionUntilMs = 0L
-        awaitingBrainTurn = false
-        mainHandler.removeCallbacks(restartRunnable)
-    }
-
-    fun resetIdentitySession() {
-        identitySessionUntilMs = 0L
-    }
-
-    fun beginVoiceEnrollment() {
-        cancelIdentityVerification()
-        identitySessionUntilMs = 0L
-        identityEnrollmentInProgress = true
-        mainHandler.removeCallbacks(restartRunnable)
-        bargeInDetector.stop()
-        stopListening()
-        stopSpeaking()
-    }
-
-    fun endVoiceEnrollment() {
-        identityEnrollmentInProgress = false
-        if (shouldContinueListening()) {
-            scheduleRestart(500L)
-        }
+        onUserSpeechResult?.invoke(cleaned.ifBlank { spoken })
     }
 
     fun hasMicPermission(): Boolean =
@@ -646,8 +436,6 @@ class JarvisVoiceEngine(
 
     fun shutdown() {
         _isBackgroundLoopActive.value = false
-        cancelIdentityVerification()
-        identityEnrollmentInProgress = false
         mainHandler.removeCallbacks(restartRunnable)
         bargeInDetector.stop()
         stopListening()

@@ -15,7 +15,6 @@ import com.jarvis.ai.data.db.JarvisDatabase
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiClient
 import com.jarvis.ai.voice.JarvisVoiceEngine
-import com.jarvis.ai.voice.SpeakerIdentityManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,8 +40,6 @@ class JarvisApplication : Application() {
     lateinit var researchEngine: ResearchEngine
         private set
     lateinit var actionEngine: JarvisActionEngine
-        private set
-    lateinit var speakerIdentityManager: SpeakerIdentityManager
         private set
     lateinit var voiceEngine: JarvisVoiceEngine
         private set
@@ -74,8 +71,7 @@ class JarvisApplication : Application() {
             researchEngine = researchEngine,
             reminderScheduler = ReminderScheduler(this)
         )
-        speakerIdentityManager = SpeakerIdentityManager(this)
-        voiceEngine = JarvisVoiceEngine(this, configStore, appScope, speakerIdentityManager)
+        voiceEngine = JarvisVoiceEngine(this, configStore, appScope)
         brain = JarvisBrain(
             configStore = configStore,
             dao = dao,
