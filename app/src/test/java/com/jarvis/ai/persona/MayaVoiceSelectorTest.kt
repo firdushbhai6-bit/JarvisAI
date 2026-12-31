@@ -69,4 +69,50 @@ class MayaVoiceSelectorTest {
         assertEquals("male", MayaVoiceSelector.nameGenderHint("en-us-male-voice"))
         assertEquals("", MayaVoiceSelector.nameGenderHint("en-in-x-ven-network"))
     }
+
+    // ---- Voice restoration: gender preference + never JARVIS's voice ----
+
+    @Test
+    fun `female hinted voice preferred over higher quality male voice`() {
+        val voices = listOf(
+            voice("en-us-male-voice", "en-US", quality = 500),
+            voice("en-in-female-voice", "en-IN", quality = 300)
+        )
+        val resolved = MayaVoiceSelector.resolveVoice(voices, "en", null)
+        assertEquals("en-in-female-voice", resolved?.name)
+    }
+
+    @Test
+    fun `jarvis selected voice is never handed to MAYA`() {
+        val voices = listOf(
+            voice("en-in-jarvis-pick", "en-IN", quality = 500),
+            voice("en-in-other-voice", "en-IN", quality = 300)
+        )
+        val resolved = MayaVoiceSelector.resolveVoice(
+            voices, "en", null, excludeVoiceName = "en-in-jarvis-pick"
+        )
+        assertEquals("en-in-other-voice", resolved?.name)
+    }
+
+    @Test
+    fun `only jarvis voice installed resolves null for MAYA - unavailable not fallback`() {
+        val voices = listOf(voice("en-in-jarvis-pick", "en-IN", quality = 500))
+        val resolved = MayaVoiceSelector.resolveVoice(
+            voices, "en", null, excludeVoiceName = "en-in-jarvis-pick"
+        )
+        assertNull(resolved)
+    }
+
+    @Test
+    fun `hindi female voice preferred for hindi replies`() {
+        // MAYA must speak Hindi replies with a Hindi voice, preferring the
+        // female-hinted one over a higher-quality male Hindi voice.
+        val voices = listOf(
+            voice("hi-in-male-voice", "hi-IN", quality = 500),
+            voice("hi-in-female-voice", "hi-IN", quality = 300)
+        )
+        val resolved = MayaVoiceSelector.resolveVoice(voices, "hi", null)
+        assertEquals("hi-in-female-voice", resolved?.name)
+    }
+
 }

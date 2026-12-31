@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.speech.SpeechRecognizer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -68,6 +69,7 @@ fun SettingsScreen(
     val voices by vm.availableVoices.collectAsState()
     val mayaVoices by vm.mayaVoices.collectAsState()
     val mayaVoiceWarning by vm.mayaVoiceWarning.collectAsState()
+    val ttsReady by vm.isTtsReady.collectAsState()
     val isAccessibility by vm.isAccessibilityConnected.collectAsState()
 
     var apiKey by remember { mutableStateOf(vm.config.geminiApiKey) }
@@ -583,6 +585,8 @@ fun SettingsScreen(
             val writeOk = Settings.System.canWrite(context)
 
             PermRow("Microphone (Voice & Barge-In)", micOk)
+            PermRow("Speech Recognition Service", SpeechRecognizer.isRecognitionAvailable(context))
+            PermRow("Text-to-Speech Engine Ready", ttsReady)
             PermRow("Contacts & Direct Calling", contactsOk && callOk)
             PermRow("Display Over Other Apps (Floating HUD)", overlayOk)
             PermRow("Accessibility Service (Screen & App Control)", isAccessibility)

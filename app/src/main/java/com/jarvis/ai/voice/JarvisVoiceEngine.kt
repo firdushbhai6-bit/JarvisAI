@@ -57,6 +57,10 @@ class JarvisVoiceEngine(
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
+    /** True only after TTS onInit(SUCCESS); drives honest Settings status. */
+    private val _isTtsReady = MutableStateFlow(false)
+    val isTtsReady: StateFlow<Boolean> = _isTtsReady.asStateFlow()
+
     private val _isBackgroundLoopActive = MutableStateFlow(false)
     val isBackgroundLoopActive: StateFlow<Boolean> = _isBackgroundLoopActive.asStateFlow()
 
@@ -136,6 +140,7 @@ class JarvisVoiceEngine(
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
+            _isTtsReady.value = true
             applyTtsSettings()
             loadAvailableVoices()
             loadMayaVoices()
@@ -169,6 +174,13 @@ class JarvisVoiceEngine(
                     }
                 }
             })
+        } else {
+            // Was silent before: TTS stayed dead with no visible reason.
+            _isTtsReady.value = false
+            onVoiceError?.invoke(
+                "Text-to-speech engine failed to initialize. " +
+                    "Please check Android TTS / voice data in system Settings."
+            )
         }
     }
 
@@ -241,13 +253,19 @@ class JarvisVoiceEngine(
     fun applyMayaTtsSettings(language: String): Boolean {
         val engine = tts ?: return false
         if (!ttsReady) return false
+        // Voice lists can be empty at onInit on some engines (async load);
+        // reload lazily so MAYA does not stay unavailable forever.
+        if (_mayaVoices.value.isEmpty()) loadMayaVoices()
         val installed = _mayaVoices.value
         val saved = if (language == "hi") {
             configStore.mayaSelectedVoiceNameHi
         } else {
             configStore.mayaSelectedVoiceNameEn
         }
-        val resolved = MayaVoiceSelector.resolveVoice(installed, language, saved.ifBlank { null })
+        val resolved = MayaVoiceSelector.resolveVoice(
+            installed, language, saved.ifBlank { null },
+            excludeVoiceName = configStore.selectedVoiceName
+        )
         if (resolved == null) {
             val warning = "MAYA voice unavailable: no installed ${language.uppercase()} female voice was found. " +
                 "Open Settings → MAYA Voice, install an English/Hindi voice pack, then pick and audition one. " +
@@ -310,7 +328,13 @@ class JarvisVoiceEngine(
             }
             val uttId = UUID.randomUUID().toString()
             currentUtteranceId = uttId
-            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, uttId)
+            val speakResult = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, uttId) ?: TextToSpeech.ERROR
+            if (speakResult == TextToSpeech.ERROR) {
+                currentUtteranceId = null
+                _isSpeaking.value = false
+                onVoiceError?.invoke("MAYA speech synthesis failed. Check her selected voice in Settings → MAYA Voice.")
+                if (shouldContinueListening()) scheduleRestart(400L)
+            }
         }
     }
 
@@ -332,7 +356,9 @@ class JarvisVoiceEngine(
             engine.setPitch(configStore.mayaSpeechPitch)
             val uttId = UUID.randomUUID().toString()
             currentUtteranceId = uttId
-            engine.speak(sample, TextToSpeech.QUEUE_FLUSH, null, uttId)
+            if (engine.speak(sample, TextToSpeech.QUEUE_FLUSH, null, uttId) == TextToSpeech.ERROR) {
+                onVoiceError?.invoke("Voice preview failed: this voice could not synthesize speech.")
+            }
         }
     }
 
@@ -353,9 +379,27 @@ class JarvisVoiceEngine(
                 return@post
             }
             applyTtsSettings()
+            // Voice restoration: in auto language mode, match the TTS
+            // language to the reply script so Hindi (Devanagari) replies use
+            // the Hindi voice instead of failing/garbling through en-IN.
+            // Explicit hi-IN/en-IN settings still win via applyTtsSettings()
+            // above; selected voice, pitch and rate are unchanged.
+            if (configStore.preferredLanguage == "auto" &&
+                MayaVoiceSelector.replyLanguage(clean) == "hi") {
+                tts?.language = Locale("hi", "IN")
+            }
             val uttId = UUID.randomUUID().toString()
             currentUtteranceId = uttId
-            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, uttId)
+            val speakResult = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, uttId) ?: TextToSpeech.ERROR
+            if (speakResult == TextToSpeech.ERROR) {
+                // No utterance callbacks will fire for a synchronous failure:
+                // without this recovery the recognizer (stopped above) would
+                // never restart and both listening and speaking stay dead.
+                currentUtteranceId = null
+                _isSpeaking.value = false
+                onVoiceError?.invoke("Speech synthesis failed. Check the selected voice and language data in Settings.")
+                if (shouldContinueListening()) scheduleRestart(400L)
+            }
         }
     }
 
@@ -398,9 +442,13 @@ class JarvisVoiceEngine(
             }
 
             destroyRecognizer()
-            val preferOnDevice = !forceStandardRecognizer &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+            val localeTag = effectiveRecognitionLanguage(configStore.preferredLanguage)
+            val preferOnDevice = shouldPreferOnDeviceRecognizer(
+                preferredLanguage = configStore.preferredLanguage,
+                sdkInt = Build.VERSION.SDK_INT,
+                onDeviceAvailable = SpeechRecognizer.isOnDeviceRecognitionAvailable(context),
+                forceStandard = forceStandardRecognizer
+            )
 
             val recognizer = try {
                 if (preferOnDevice) {
@@ -459,6 +507,16 @@ class JarvisVoiceEngine(
                         SpeechRecognizer.ERROR_CLIENT -> {
                             // Intentional stop/cancel
                         }
+                        12, 13 -> {
+                            // ERROR_LANGUAGE_NOT_SUPPORTED / _UNAVAILABLE: this
+                            // (likely on-device) recognizer cannot handle the
+                            // requested language. Without this branch it
+                            // error-looped forever and Hindi was never heard.
+                            forceStandardRecognizer = true
+                            if (shouldContinueListening() && !_isSpeaking.value) {
+                                scheduleRestart(350L)
+                            }
+                        }
                         else -> {
                             if (shouldContinueListening() && !_isSpeaking.value) {
                                 scheduleRestart(1200L)
@@ -500,16 +558,24 @@ class JarvisVoiceEngine(
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
 
-            val localeTag = when (configStore.preferredLanguage) {
-                "hi-IN" -> "hi-IN"
-                "en-IN" -> "en-IN"
-                else -> "en-IN" // en-IN supports English + Hinglish + Hindi words naturally
-            }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+                // Bilingual preference (API 31+): Hindi-first by default with
+                // English as code-switch fallback; English-first honours an
+                // explicit en-IN setting with Hindi as the fallback.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
+                        if (localeTag.startsWith("hi")) "en-IN" else "hi-IN"
+                    )
+                }
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                // Offline only on the on-device English path; forcing offline
+                // on the server recognizer breaks Hindi recognition.
+                if (preferOnDevice) {
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                }
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             }
             try {
@@ -588,8 +654,12 @@ class JarvisVoiceEngine(
         if (jarvisWakeOnly &&
             runCatching { personaProvider() }.getOrDefault(PersonaId.JARVIS) != PersonaId.MAYA
         ) {
-            // Original JARVIS wake greeting path — unchanged.
-            speak("Yes sir, I am listening.")
+            // Wake greeting follows the same Hindi-first default as replies;
+            // an explicit en-IN setting still gets the English greeting.
+            speak(
+                if (configStore.preferredLanguage == "en-IN") "Yes sir, I am listening."
+                else "हाँ सर, मैं सुन रहा हूँ।"
+            )
             return
         }
 
@@ -601,6 +671,7 @@ class JarvisVoiceEngine(
             PackageManager.PERMISSION_GRANTED
 
     fun shutdown() {
+        _isTtsReady.value = false
         _isBackgroundLoopActive.value = false
         mainHandler.removeCallbacks(restartRunnable)
         bargeInDetector.stop()
@@ -614,6 +685,33 @@ class JarvisVoiceEngine(
 
     companion object {
         const val CONVERSATION_WINDOW_MS = 30_000L
+
+        /**
+         * Effective recognition language for an intent. Hindi-first by
+         * default (auto): recognizers handle English/Hinglish code-switching
+         * under hi-IN far better than Hindi under en-IN, and the English
+         * fallback is supplied via EXTRA_LANGUAGE_PREFERENCE.
+         */
+        fun effectiveRecognitionLanguage(preferredLanguage: String): String = when (preferredLanguage) {
+            "hi-IN" -> "hi-IN"
+            "en-IN" -> "en-IN"
+            else -> "hi-IN"
+        }
+
+        /**
+         * On-device recognizers typically ship English only; preferring one
+         * for Hindi intents caused permanent ERROR_LANGUAGE_* loops. Prefer
+         * on-device only for English (31 = Build.VERSION_CODES.S).
+         */
+        fun shouldPreferOnDeviceRecognizer(
+            preferredLanguage: String,
+            sdkInt: Int,
+            onDeviceAvailable: Boolean,
+            forceStandard: Boolean
+        ): Boolean = !forceStandard &&
+            sdkInt >= 31 &&
+            onDeviceAvailable &&
+            effectiveRecognitionLanguage(preferredLanguage).startsWith("en")
 
         fun isEmergencyStopPhrase(text: String): Boolean {
             val lower = text.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?')

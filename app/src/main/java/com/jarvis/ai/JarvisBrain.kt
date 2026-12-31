@@ -154,21 +154,35 @@ class JarvisBrain(
             var persona = capturedPersona
             var text = initialText
             if (switch != null && switch.target != capturedPersona) {
-                personaManager.switchTo(switch.target)
-                persona = switch.target
                 if (switch.remainder.isBlank()) {
-                    // Pure switch: not stored in either persona's history.
-                    val greeting = greetingForSwitch(switch.target)
-                    _lastResponse.value = greeting
+                    // Pure voice switch: the OUTGOING persona first announces
+                    // the handoff in its own voice ("ठीक है, मैं माया को भेज
+                    // रहा हूँ।" / "ठीक है बाबू, मैं जार्विस को भेज रही हूँ।"),
+                    // then the active persona flips. A switch is a pure
+                    // PersonaManager state change -- the one shared
+                    // microphone/recognizer pipeline is never restarted for
+                    // it -- and the line is stored in neither history.
+                    // speakAsPersona applies the speaking persona's TTS
+                    // settings synchronously per utterance, so speaking
+                    // before flipping the active persona is voice-safe.
+                    val handoff = PersonaManager.handoffLine(capturedPersona)
                     if (speakReply) {
-                        _uiState.value = JarvisUiState.Speaking(greeting)
-                        voiceEngine.speakAsPersona(greeting, switch.target)
-                    } else {
+                        _uiState.value = JarvisUiState.Speaking(handoff)
+                        voiceEngine.speakAsPersona(handoff, capturedPersona)
+                    }
+                    personaManager.switchTo(switch.target)
+                    _lastResponse.value = handoff
+                    if (!speakReply) {
                         _uiState.value = JarvisUiState.Idle
                         voiceEngine.resumeListeningAfterTurn()
                     }
                     return@launch
                 }
+                // Switch + attached request: flip first; the remainder is
+                // processed as the new persona's first query and its spoken
+                // reply (new voice) follows immediately.
+                personaManager.switchTo(switch.target)
+                persona = switch.target
                 text = switch.remainder
             }
 
@@ -212,7 +226,7 @@ class JarvisBrain(
             val langPref = when (configStore.preferredLanguage) {
                 "hi-IN" -> "Preferred language: Hindi."
                 "en-IN" -> "Preferred language: English."
-                else -> "Language: Match user's language (English, Hindi, or Hinglish)."
+                else -> "Default reply language: Hindi (Devanagari). Understand Hindi, English and Hinglish, including mixed sentences. Reply in English only if the user explicitly asks for English or has clearly chosen an English conversation over several turns."
             }
 
             val systemPrompt = if (persona == PersonaId.JARVIS) {
@@ -337,13 +351,4 @@ class JarvisBrain(
 
     }
 
-    private fun greetingForSwitch(target: PersonaId): String {
-        return if (target == PersonaId.MAYA) {
-            val rotation = configStore.mayaGreetingRotation
-            configStore.mayaGreetingRotation = rotation + 1
-            PersonaManager.greetingFor(target, rotation)
-        } else {
-            PersonaManager.greetingFor(target, 0)
-        }
-    }
 }

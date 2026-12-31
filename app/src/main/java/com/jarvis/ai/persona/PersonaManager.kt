@@ -52,6 +52,16 @@ class PersonaManager(
         /** Existing JARVIS wake greeting — kept identical to JarvisVoiceEngine's. */
         const val JARVIS_GREETING = "Yes sir, I am listening."
 
+        /**
+         * Exact line spoken by the OUTGOING persona (in its own voice) when a
+         * pure voice switch hands over to the other persona: JARVIS uses the
+         * masculine form, MAYA the feminine form with her usual address.
+         */
+        fun handoffLine(from: PersonaId): String = when (from) {
+            PersonaId.JARVIS -> "ठीक है, मैं माया को भेज रहा हूँ।"
+            PersonaId.MAYA -> "ठीक है बाबू, मैं जार्विस को भेज रही हूँ।"
+        }
+
         fun greetingFor(persona: PersonaId, rotationIndex: Int): String = when (persona) {
             PersonaId.JARVIS -> JARVIS_GREETING
             PersonaId.MAYA -> MAYA_GREETINGS[

@@ -56,6 +56,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     val mayaVoices: StateFlow<List<MayaVoiceCandidate>> = app.voiceEngine.mayaVoices
     val mayaVoiceWarning: StateFlow<String?> = app.voiceEngine.mayaVoiceWarning
 
+    /** Real TTS engine readiness (false until TextToSpeech onInit succeeds). */
+    val isTtsReady: StateFlow<Boolean> = app.voiceEngine.isTtsReady
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val messages: StateFlow<List<ChatMessageEntity>> = activePersona
         .flatMapLatest { persona -> dao.observeMessages(persona.name) }
@@ -141,8 +144,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleListening() {
-        if (isListening.value) {
-            app.voiceEngine.stopListening()
+        // Toggling off must also disarm the background loop: stopListening()
+        // alone removes pending restarts but leaves the loop flag "on",
+        // which made the HUD claim Background-on while nothing listened.
+        if (isListening.value || isBackgroundLoopActive.value) {
+            app.voiceEngine.setBackgroundLoop(false)
         } else {
             app.voiceEngine.startListening()
         }

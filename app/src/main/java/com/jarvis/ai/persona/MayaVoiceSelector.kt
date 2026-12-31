@@ -76,7 +76,8 @@ object MayaVoiceSelector {
     fun resolveVoice(
         installed: List<MayaVoiceCandidate>,
         language: String,
-        savedVoiceName: String?
+        savedVoiceName: String?,
+        excludeVoiceName: String? = null
     ): MayaVoiceCandidate? {
         val lang = language.lowercase(Locale.US)
         if (!savedVoiceName.isNullOrBlank()) {
@@ -85,7 +86,16 @@ object MayaVoiceSelector {
                     it.languageTag.lowercase(Locale.US).startsWith(lang)
             }?.let { return it }
         }
-        return candidatesForLanguage(installed, lang).firstOrNull()
+        val candidates = candidatesForLanguage(installed, lang)
+        // Voice restoration: with no saved choice, prefer an explicitly
+        // female-hinted voice so MAYA does not silently adopt a male voice.
+        candidates.firstOrNull {
+            it.nameHint == "female" || it.nameHint == "woman"
+        }?.let { return it }
+        // Never use JARVIS's own selected voice for MAYA (no silent fallback
+        // to his male voice); if only that voice exists, report unavailable
+        // so the user can pick another installed voice in Settings.
+        return candidates.firstOrNull { it.name != excludeVoiceName }
     }
 
     fun hasUsableVoice(installed: List<MayaVoiceCandidate>, language: String): Boolean =
