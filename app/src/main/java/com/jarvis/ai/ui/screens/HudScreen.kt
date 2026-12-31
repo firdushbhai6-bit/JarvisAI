@@ -415,10 +415,9 @@ fun HudScreen(vm: JarvisViewModel) {
             val gmailConnected =
                 gmailState.connection == com.jarvis.ai.gmail.GmailConnectionState.CONNECTED
             @Composable
-            fun miniCard(label: String, value: String, on: Boolean) {
+            fun miniCard(label: String, value: String, on: Boolean, modifier: Modifier) {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
+                    modifier = modifier
                         .background(if (isMaya) MayaCard else JarvisCard, RoundedCornerShape(10.dp))
                         .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
                         .padding(7.dp),
@@ -441,10 +440,10 @@ fun HudScreen(vm: JarvisViewModel) {
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-            miniCard("JARVIS MEMORY", "${jarvisMemories.size} facts", jarvisMemories.isNotEmpty())
-            miniCard("MAYA MEMORY", "${mayaMemories.size} facts", mayaMemories.isNotEmpty())
-            miniCard("GMAIL", if (gmailConnected) "Connected" else "Off", gmailConnected)
-            miniCard("ASSISTANT", if (defaultAssistantReady) "Default" else "Check skills", defaultAssistantReady)
+            miniCard("JARVIS MEMORY", "${jarvisMemories.size} facts", jarvisMemories.isNotEmpty(), Modifier.weight(1f))
+            miniCard("MAYA MEMORY", "${mayaMemories.size} facts", mayaMemories.isNotEmpty(), Modifier.weight(1f))
+            miniCard("GMAIL", if (gmailConnected) "Connected" else "Off", gmailConnected, Modifier.weight(1f))
+            miniCard("ASSISTANT", if (defaultAssistantReady) "Default" else "Check skills", defaultAssistantReady, Modifier.weight(1f))
             }
         }
 
