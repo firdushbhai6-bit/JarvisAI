@@ -88,7 +88,7 @@ class UrlSafetyTest {
 
     @Test
     fun `safe dns rejects private resolutions`() {
-        val dns = UrlSafety.SafeDns(okhttp3.Dns { host ->
+        val dns = UrlSafety.SafeDns(delegate = okhttp3.Dns { host ->
             if (host == "rebind.example") {
                 listOf(InetAddress.getByName("10.9.9.9"))
             } else {
