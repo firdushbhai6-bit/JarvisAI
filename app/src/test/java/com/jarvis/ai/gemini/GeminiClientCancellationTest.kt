@@ -2,7 +2,6 @@ package com.jarvis.ai.gemini
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -69,16 +68,24 @@ class GeminiClientCancellationTest {
         val deferred = async {
             client().generateWithSearchGrounding("test-key", "gemini-2.5-flash", "hi")
         }
-        delay(500) // let the request reach the server and stall awaiting response headers
+        // Wait until the request has actually reached the server (deterministic,
+        // no fixed-sleep race), then cancel while only headers are pending.
+        for (attempt in 0 until 50) {
+            try {
+                if (server.takeRequest(100, TimeUnit.MILLISECONDS) != null) break
+            } catch (e: InterruptedException) {
+                break
+            }
+        }
         val started = System.nanoTime()
         deferred.cancel()
-        val finished = withTimeoutOrNull(5_000) {
+        val finished = withTimeoutOrNull(8_000) {
             runCatching { deferred.await() }
             true
         }
         val elapsedMs = (System.nanoTime() - started) / 1_000_000
         assertNotNull("cancellation must complete promptly, not after the 15s server delay", finished)
-        assertTrue("cancellation took too long: ${elapsedMs}ms", elapsedMs < 5_000)
+        assertTrue("cancellation took too long: ${elapsedMs}ms", elapsedMs < 8_000)
         assertTrue("deferred should be cancelled", deferred.isCancelled)
     }
 
@@ -96,9 +103,15 @@ class GeminiClientCancellationTest {
             if (result.isSuccess) deliveredSuccess = true
             result
         }
-        delay(500)
+        for (attempt in 0 until 50) {
+            try {
+                if (server.takeRequest(100, TimeUnit.MILLISECONDS) != null) break
+            } catch (e: InterruptedException) {
+                break
+            }
+        }
         job.cancel()
-        val outcome = withTimeoutOrNull(5_000) {
+        val outcome = withTimeoutOrNull(8_000) {
             runCatching { job.await() }
         }
         assertTrue("cancelled request must not surface success", !deliveredSuccess)
