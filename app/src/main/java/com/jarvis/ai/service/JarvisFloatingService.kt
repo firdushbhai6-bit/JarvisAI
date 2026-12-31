@@ -59,6 +59,8 @@ class JarvisFloatingService : Service() {
     private var statusText: TextView? = null
     private var responseText: TextView? = null
     private var micButton: Button? = null
+    private var panelTitle: TextView? = null
+    private var personaSwitchButton: Button? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,6 +84,9 @@ class JarvisFloatingService : Service() {
                 val next = !app.voiceEngine.isBackgroundLoopActive.value
                 app.voiceEngine.setBackgroundLoop(next)
                 updateNotification(if (next) "Listening for 'Hey Jarvis'..." else "Microphone paused")
+                if (Settings.canDrawOverlays(this) && bubbleView == null) {
+                    createFloatingBubble()
+                }
                 return START_STICKY
             }
         }
@@ -200,10 +205,11 @@ class JarvisFloatingService : Service() {
             }
 
             val title = TextView(context).apply {
-                text = "JARVIS OPERATOR HUD"
+                text = "${app.personaManager.current.displayName} OPERATOR HUD"
                 textSize = 13f
                 setTextColor(Color.parseColor("#00E5FF"))
             }
+            panelTitle = title
             val status = TextView(context).apply {
                 text = "Status: Standby"
                 textSize = 11f
@@ -220,6 +226,20 @@ class JarvisFloatingService : Service() {
             }
             responseText = resp
 
+            val personaBtn = Button(context).apply {
+                text = if (app.personaManager.current == com.jarvis.ai.persona.PersonaId.MAYA) "Switch to JARVIS" else "Switch to MAYA"
+                textSize = 11f
+                setOnClickListener {
+                    val other = if (app.personaManager.current == com.jarvis.ai.persona.PersonaId.MAYA) {
+                        com.jarvis.ai.persona.PersonaId.JARVIS
+                    } else {
+                        com.jarvis.ai.persona.PersonaId.MAYA
+                    }
+                    app.personaManager.switchTo(other)
+                }
+            }
+            personaSwitchButton = personaBtn
+
             val btnRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
@@ -228,8 +248,11 @@ class JarvisFloatingService : Service() {
                 text = "Speak"
                 textSize = 12f
                 setOnClickListener {
-                    if (app.voiceEngine.isListening.value) {
-                        app.voiceEngine.stopListening()
+                    // Same semantics as the HUD mic toggle: "Mute" fully
+                    // disarms the background loop (not just the current
+                    // session), matching the Mute/Listen label.
+                    if (app.voiceEngine.isListening.value || app.voiceEngine.isBackgroundLoopActive.value) {
+                        app.voiceEngine.setBackgroundLoop(false)
                     } else {
                         app.voiceEngine.startListening()
                     }
@@ -291,6 +314,7 @@ class JarvisFloatingService : Service() {
             addView(title)
             addView(status)
             addView(resp)
+            addView(personaBtn)
             addView(btnRow)
         }
     }
@@ -332,6 +356,11 @@ class JarvisFloatingService : Service() {
         serviceScope.launch {
             app.personaManager.activePersona.collect { persona ->
                 bubbleLabel?.setPersonaAccent(persona == com.jarvis.ai.persona.PersonaId.MAYA)
+                panelTitle?.text = "${persona.displayName} OPERATOR HUD"
+                personaSwitchButton?.text =
+                    if (persona == com.jarvis.ai.persona.PersonaId.MAYA) "Switch to JARVIS" else "Switch to MAYA"
+                // The notification title carries the persona name; refresh it.
+                updateNotification(statusText?.text?.toString() ?: "Standby")
             }
         }
     }
