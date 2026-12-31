@@ -3,7 +3,9 @@ package com.jarvis.ai.gmail
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.Base64
@@ -178,10 +180,7 @@ class GmailClient(
         }
         val request = authed(token, "${GmailConfig.GMAIL_API}/gmail/v1/users/me/messages/send")
             .header("Content-Type", "application/json")
-            .post(okhttp3.RequestBody.create(
-                okhttp3.MediaType.parse("application/json; charset=utf-8"),
-                payload.toString()
-            ))
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         http.newCall(request).execute().use { resp ->
             JSONObject(checkOk(resp, "Gmail send")).optString("id")

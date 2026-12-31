@@ -58,14 +58,14 @@ class GmailManager(private val appContext: Context) {
     private fun currentUiState(message: String? = null): GmailUiState = when {
         !GmailConfig.isConfigured(appContext) ->
             GmailUiState(GmailConnectionState.NOT_CONFIGURED, message = message)
-        store.refreshToken() != null || store.accessToken() != null ->
+        store.refreshToken != null || store.accessToken != null ->
             GmailUiState(GmailConnectionState.CONNECTED, accountEmail = store.accountEmail, message = message)
         else -> GmailUiState(GmailConnectionState.DISCONNECTED, message = message)
     }
 
     fun isConfigured(): Boolean = GmailConfig.isConfigured(appContext)
 
-    fun isConnected(): Boolean = store.refreshToken() != null || store.accessToken() != null
+    fun isConnected(): Boolean = store.refreshToken != null || store.accessToken != null
 
     fun statusText(): String = when (_state.value.connection) {
         GmailConnectionState.NOT_CONFIGURED ->
@@ -343,7 +343,7 @@ class GmailManager(private val appContext: Context) {
                 "नया email आया है। खोलकर देखें।"
             }
             val notification = NotificationCompat.Builder(appContext, JarvisApplication.CHANNEL_GMAIL)
-                .setSmallIcon(android.R.drawable.stat_notify_email)
+                .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("JARVIS • नया Gmail")
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
