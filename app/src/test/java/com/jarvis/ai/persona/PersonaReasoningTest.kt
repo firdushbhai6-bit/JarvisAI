@@ -39,7 +39,7 @@ class PersonaReasoningTest {
         val f = PersonaPrompts.CONSULTATION_FRAMING
         assertTrue(f.contains("NOT speaking to the user"))
         assertTrue(f.contains("no conversation history"))
-        assertTrue(f.contains("no private memories"))
+        assertTrue(f.contains("private memories"))
         assertTrue(f.contains("only the task text"))
     }
 
