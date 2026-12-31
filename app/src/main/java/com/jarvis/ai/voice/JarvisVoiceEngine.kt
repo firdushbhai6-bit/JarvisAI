@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -589,6 +590,25 @@ class JarvisVoiceEngine(
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val spoken = matches?.firstOrNull()?.trim().orEmpty()
                     if (spoken.isNotBlank()) {
+                        // Media-audio guard (same single recognizer, no new
+                        // listener): while other media playback is active,
+                        // drop only recognitions the platform itself scored
+                        // very low -- likely Reel/dialogue/lyric leakage
+                        // heard through device speakers. The user's own
+                        // voice near the mic scores normally and proceeds;
+                        // when no confidence is reported the guard never
+                        // blocks (fail-open for the real user).
+                        val confidence = results
+                            ?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+                            ?.firstOrNull()
+                        val mediaActive = runCatching {
+                            (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                                ?.isMusicActive == true
+                        }.getOrDefault(false)
+                        if (MediaPlaybackGuard.shouldIgnore(mediaActive, confidence)) {
+                            if (shouldContinueListening()) scheduleRestart(300L)
+                            return
+                        }
                         processRecognizedText(spoken)
                     } else if (shouldContinueListening()) {
                         scheduleRestart(300L)
@@ -633,6 +653,10 @@ class JarvisVoiceEngine(
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                // Ask the platform recognizer for confidence scores where
+                // supported; the media-playback guard uses them (when
+                // present) to drop garbled recognitions of app audio.
+                putExtra(RecognizerIntent.EXTRA_CONFIDENCE_SCORES, true)
             }
             try {
                 recognizer.startListening(intent)

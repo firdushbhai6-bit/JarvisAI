@@ -367,6 +367,18 @@ object GeminiToolSchema {
             )
         )
 
+        declarations.put(
+            fn(
+                name = "consult_other_persona",
+                description = "Internally consult the other persona (JARVIS asks MAYA, or MAYA asks JARVIS) for reasoning help on one subtask. The other persona does not speak to the user, does not switch identity, and receives no conversation history or private memories -- only your task text. Use at most once per user request, only for genuinely difficult reasoning. The returned text is advice: verify it yourself before acting on it.",
+                props = mapOf(
+                    "task" to prop("string", "The subtask or question to reason about, in your own words. Include everything the other persona needs; it has no other context."),
+                    "context_hint" to prop("string", "Optional minimal shared context (facts you choose to pass). Omit unless truly needed.")
+                ),
+                required = listOf("task")
+            )
+        )
+
         return declarations
     }
 
