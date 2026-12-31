@@ -175,7 +175,7 @@ object TermuxCommandPolicy {
                     c == '`' -> return LexResult.OperatorsFound(
                         "Command substitution (backticks) is not allowed."
                     )
-                    c == ('$' && i + 1 < input.length && (input[i + 1] == '(' || input[i + 1] == '{')) ->
+                    c == '$' && i + 1 < input.length && (input[i + 1] == '(' || input[i + 1] == '{') ->
                         return LexResult.OperatorsFound("Command/parameter substitution is not allowed.")
                     c == '\'' -> { state = 1; hasCurrent = true }
                     c == '"' -> { state = 2; hasCurrent = true }

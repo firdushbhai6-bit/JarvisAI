@@ -205,7 +205,7 @@ object UrlSafety {
                 if (sink.size + read > maxBytes) {
                     throw IllegalStateException("Response too large.")
                 }
-                sink.write(chunk)
+                sink.write(chunk, read)
             }
         }
         return sink.readByteArray()
