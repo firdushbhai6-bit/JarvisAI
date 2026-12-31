@@ -16,7 +16,8 @@ data class InstalledAppInfo(
 
 class AppLauncher(
     private val context: Context,
-    private val dao: JarvisDao
+    private val dao: JarvisDao,
+    private val personaProvider: () -> PersonaId = { PersonaId.JARVIS }
 ) {
     private val aliases = mapOf(
         "yt" to "youtube",
@@ -84,7 +85,8 @@ class AppLauncher(
                 packageName = target.packageName,
                 appName = target.appName,
                 launchCount = (existing?.launchCount ?: 0) + 1,
-                lastUsedAt = System.currentTimeMillis()
+                lastUsedAt = System.currentTimeMillis(),
+                persona = runCatching { personaProvider().name }.getOrDefault("JARVIS")
             )
         )
 

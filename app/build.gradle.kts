@@ -18,6 +18,12 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // Room schema export: commits the v2 schema JSON so future
+        // migrations are explicit and reviewable (JarvisDatabase v2).
+        ksp {
+            arg("room.schemaLocation", "$projectDir/schemas")
+        }
+
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -126,6 +132,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+    testImplementation("androidx.room:room-testing:2.6.1")
 
     // Debug Tools
     debugImplementation("androidx.compose.ui:ui-tooling")

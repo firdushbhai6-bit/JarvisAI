@@ -51,7 +51,9 @@ import com.jarvis.ai.ui.theme.JarvisCrimson
 import com.jarvis.ai.ui.theme.JarvisCyan
 import com.jarvis.ai.ui.theme.JarvisMuted
 import com.jarvis.ai.ui.theme.JarvisSurface
+import com.jarvis.ai.persona.PersonaId
 import com.jarvis.ai.ui.theme.JarvisText
+import com.jarvis.ai.ui.theme.MayaRose
 
 @Composable
 fun HudScreen(vm: JarvisViewModel) {
@@ -61,6 +63,12 @@ fun HudScreen(vm: JarvisViewModel) {
     val partial by vm.partialTranscript.collectAsState()
     val awarenessMode by vm.awarenessMode.collectAsState()
     val messages by vm.messages.collectAsState()
+    val activePersona by vm.activePersona.collectAsState()
+    val mayaVoiceWarning by vm.mayaVoiceWarning.collectAsState()
+    val isMaya = activePersona == PersonaId.MAYA
+    val accent = if (isMaya) MayaRose else JarvisCyan
+    // DAO feed is newest-first (fixes the v1 oldest-200 freeze); display oldest -> newest.
+    val displayMessages = messages.reversed()
 
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -84,8 +92,8 @@ fun HudScreen(vm: JarvisViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${vm.config.assistantName} // OPERATOR",
-                color = JarvisCyan,
+                text = "${if (isMaya) vm.config.mayaAssistantName else vm.config.assistantName} // OPERATOR",
+                color = accent,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.5.sp
@@ -108,6 +116,50 @@ fun HudScreen(vm: JarvisViewModel) {
                     )
                 }
             }
+        }
+
+        // Persona switcher (tap = silent switch; voice switch via speech still greets)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PersonaId.entries.forEach { persona ->
+                FilterChip(
+                    selected = activePersona == persona,
+                    onClick = { vm.switchPersona(persona) },
+                    label = {
+                        Text(
+                            text = if (persona == PersonaId.MAYA) vm.config.mayaAssistantName else vm.config.assistantName,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                )
+            }
+            if (isMaya) {
+                Text(
+                    text = "माया सुन रही हैं • Maya is listening",
+                    color = MayaRose.copy(alpha = 0.85f),
+                    fontSize = 10.sp
+                )
+            }
+        }
+
+        if (isMaya && !mayaVoiceWarning.isNullOrBlank()) {
+            Text(
+                text = mayaVoiceWarning ?: "",
+                color = JarvisAmber,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .background(JarvisAmber.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                    .border(1.dp, JarvisAmber.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                    .padding(8.dp)
+            )
         }
 
         // Central Arc Reactor + Quick Screen Awareness Chips
@@ -173,16 +225,16 @@ fun HudScreen(vm: JarvisViewModel) {
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (messages.isEmpty()) {
+            if (displayMessages.isEmpty()) {
                 item {
                     Text(
-                        text = "Tap the Arc Reactor or type below to speak with ${vm.config.assistantName} in English, Hindi, or Hinglish.",
+                        text = "Tap the Arc Reactor or type below to speak with ${if (isMaya) vm.config.mayaAssistantName else vm.config.assistantName} in English, Hindi, or Hinglish. Say \"माया, मेरी बात सुनो\" or \"Jarvis, switch to Maya\" anytime.",
                         color = JarvisMuted,
                         fontSize = 13.sp
                     )
                 }
             }
-            items(messages, key = { it.id }) { msg ->
+            items(displayMessages, key = { it.id }) { msg ->
                 val isUser = msg.role == "user"
                 val isTool = msg.role == "tool"
                 val bgColor = when {

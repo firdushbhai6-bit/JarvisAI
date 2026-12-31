@@ -65,6 +65,42 @@ class SecureConfigStore(context: Context) {
         get() = prefs.getString(KEY_VOICE_NAME, "") ?: ""
         set(value) = prefs.edit().putString(KEY_VOICE_NAME, value).apply()
 
+    // ---- Dual persona: active identity + MAYA (additive keys only) ----
+    // JARVIS keys above (system_prompt, voice_name, speech_speed, speech_pitch)
+    // are unchanged and remain JARVIS's own. MAYA uses separate namespaced keys.
+
+    var activePersonaName: String
+        get() = prefs.getString(KEY_ACTIVE_PERSONA, "JARVIS") ?: "JARVIS"
+        set(value) = prefs.edit().putString(KEY_ACTIVE_PERSONA, value).apply()
+
+    var mayaAssistantName: String
+        get() = prefs.getString(KEY_MAYA_ASSISTANT_NAME, "MAYA") ?: "MAYA"
+        set(value) = prefs.edit().putString(KEY_MAYA_ASSISTANT_NAME, value.ifBlank { "MAYA" }).apply()
+
+    var mayaCustomSystemPrompt: String
+        get() = prefs.getString(KEY_MAYA_SYSTEM_PROMPT, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_MAYA_SYSTEM_PROMPT, value).apply()
+
+    var mayaSpeechSpeed: Float
+        get() = prefs.getFloat(KEY_MAYA_SPEECH_SPEED, 1.0f)
+        set(value) = prefs.edit().putFloat(KEY_MAYA_SPEECH_SPEED, value.coerceIn(0.5f, 2.0f)).apply()
+
+    var mayaSpeechPitch: Float
+        get() = prefs.getFloat(KEY_MAYA_SPEECH_PITCH, 1.0f)
+        set(value) = prefs.edit().putFloat(KEY_MAYA_SPEECH_PITCH, value.coerceIn(0.5f, 1.5f)).apply()
+
+    var mayaSelectedVoiceNameEn: String
+        get() = prefs.getString(KEY_MAYA_VOICE_NAME_EN, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_MAYA_VOICE_NAME_EN, value).apply()
+
+    var mayaSelectedVoiceNameHi: String
+        get() = prefs.getString(KEY_MAYA_VOICE_NAME_HI, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_MAYA_VOICE_NAME_HI, value).apply()
+
+    var mayaGreetingRotation: Int
+        get() = prefs.getInt(KEY_MAYA_GREETING_ROTATION, 0)
+        set(value) = prefs.edit().putInt(KEY_MAYA_GREETING_ROTATION, value).apply()
+
     var continuousListening: Boolean
         get() = prefs.getBoolean(KEY_CONTINUOUS_LISTEN, true)
         set(value) = prefs.edit().putBoolean(KEY_CONTINUOUS_LISTEN, value).apply()
@@ -122,5 +158,13 @@ class SecureConfigStore(context: Context) {
         private const val KEY_BACKGROUND_VOICE = "background_voice_enabled"
         private const val KEY_WAKE_WORD_STANDBY = "wake_word_standby_bg"
         private const val KEY_SCREEN_MODE = "screen_awareness_mode"
+        private const val KEY_ACTIVE_PERSONA = "active_persona"
+        private const val KEY_MAYA_ASSISTANT_NAME = "maya_assistant_name"
+        private const val KEY_MAYA_SYSTEM_PROMPT = "maya_system_prompt"
+        private const val KEY_MAYA_SPEECH_SPEED = "maya_speech_speed"
+        private const val KEY_MAYA_SPEECH_PITCH = "maya_speech_pitch"
+        private const val KEY_MAYA_VOICE_NAME_EN = "maya_voice_name_en"
+        private const val KEY_MAYA_VOICE_NAME_HI = "maya_voice_name_hi"
+        private const val KEY_MAYA_GREETING_ROTATION = "maya_greeting_rotation"
     }
 }

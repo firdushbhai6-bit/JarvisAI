@@ -18,11 +18,17 @@ import com.jarvis.ai.gemini.JarvisUiState
 import com.jarvis.ai.service.JarvisFloatingService
 import com.jarvis.ai.service.ScreenCaptureConsentActivity
 import com.jarvis.ai.service.ScreenCaptureService
+import com.jarvis.ai.persona.MayaVoiceCandidate
+import com.jarvis.ai.persona.MemoryScope
+import com.jarvis.ai.persona.PersonaId
 import com.jarvis.ai.voice.VoiceInfoItem
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -43,17 +49,68 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     val awarenessMode: StateFlow<ScreenAwarenessMode> = ScreenContextHolder.awarenessMode
     val isMediaProjectionActive: StateFlow<Boolean> = ScreenContextHolder.isMediaProjectionActive
 
-    val messages: StateFlow<List<ChatMessageEntity>> = dao.observeMessages()
+    /** Active persona (persisted; defaults to JARVIS). */
+    val activePersona: StateFlow<PersonaId> = app.personaManager.activePersona
+
+    /** MAYA voice catalogue + availability warning (from the voice engine). */
+    val mayaVoices: StateFlow<List<MayaVoiceCandidate>> = app.voiceEngine.mayaVoices
+    val mayaVoiceWarning: StateFlow<String?> = app.voiceEngine.mayaVoiceWarning
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val messages: StateFlow<List<ChatMessageEntity>> = activePersona
+        .flatMapLatest { persona -> dao.observeMessages(persona.name) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
-    val memories: StateFlow<List<MemoryFactEntity>> = dao.observeMemories()
+    /** Memories visible to the active persona: own scope + explicitly shared COMMON. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val memories: StateFlow<List<MemoryFactEntity>> = activePersona
+        .flatMapLatest { persona ->
+            combine(
+                dao.observeMemories(persona.name),
+                dao.observeCommonMemories()
+            ) { own, common -> (own + common).sortedByDescending { it.createdAt } }
+        }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
-    val topApps: StateFlow<List<AppUsageEntity>> = dao.observeTopApps()
+    val jarvisMemories: StateFlow<List<MemoryFactEntity>> = dao.observeMemories(PersonaId.JARVIS.name)
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val mayaMemories: StateFlow<List<MemoryFactEntity>> = dao.observeMemories(PersonaId.MAYA.name)
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val commonMemories: StateFlow<List<MemoryFactEntity>> = dao.observeCommonMemories()
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
-    val researchReports: StateFlow<List<ResearchReportEntity>> = dao.observeResearchReports()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val topApps: StateFlow<List<AppUsageEntity>> = activePersona
+        .flatMapLatest { persona -> dao.observeTopApps(persona.name) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val researchReports: StateFlow<List<ResearchReportEntity>> = activePersona
+        .flatMapLatest { persona -> dao.observeResearchReports(persona.name) }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    /** Tap-switch from the UI: silent (no greeting), per UX spec. */
+    fun switchPersona(persona: PersonaId) {
+        app.personaManager.switchTo(persona)
+    }
+
+    fun selectMayaVoice(language: String, voiceName: String) {
+        if (language == "hi") config.mayaSelectedVoiceNameHi = voiceName
+        else config.mayaSelectedVoiceNameEn = voiceName
+    }
+
+    fun previewMayaVoice(voiceName: String, language: String) {
+        val sample = if (language == "hi") {
+            "हाँ बाबू, मैं माया हूँ। बताओ, क्या हुआ?"
+        } else {
+            "Hello, I am Maya. Tell me, how can I help you today?"
+        }
+        app.voiceEngine.speakMayaPreview(voiceName, sample)
+    }
+
+    fun refreshMayaVoices() {
+        app.voiceEngine.refreshMayaVoices()
+    }
 
     private val _availableModels = MutableStateFlow<List<GeminiModelInfo>>(
         listOf(
@@ -220,19 +277,33 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { dao.deleteResearchReport(id) }
     }
 
-    fun addMemory(fact: String, category: String = "preference") {
+    fun addMemory(fact: String, category: String = "preference", scope: MemoryScope? = null) {
         if (fact.isBlank()) return
+        val targetScope = scope ?: MemoryScope.ofPersona(activePersona.value)
         viewModelScope.launch {
-            dao.insertMemory(MemoryFactEntity(category = category, fact = fact.trim()))
+            dao.insertMemory(
+                MemoryFactEntity(category = category, fact = fact.trim(), scope = targetScope.storageName)
+            )
         }
     }
 
     fun deleteMemory(id: Long) {
-        viewModelScope.launch { dao.deleteMemory(id) }
+        viewModelScope.launch { dao.deleteMemoryById(id) }
     }
 
+    /** Clears only the active persona's chat (the other persona is untouched). */
     fun clearChatHistory() {
-        viewModelScope.launch { dao.clearMessages() }
+        val persona = activePersona.value
+        viewModelScope.launch { dao.clearMessages(persona.name) }
+    }
+
+    /** Explicit nuclear option: clears both personas' chats. */
+    fun clearAllChatHistory() {
+        viewModelScope.launch { dao.clearAllMessages() }
+    }
+
+    fun clearMemories(scope: MemoryScope) {
+        viewModelScope.launch { dao.clearMemories(scope.storageName) }
     }
 
     fun runQuickTool(name: String, argsMap: Map<String, Any> = emptyMap()) {

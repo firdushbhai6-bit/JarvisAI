@@ -11,6 +11,8 @@ import com.jarvis.ai.data.security.ScreenAwarenessMode
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiToolCall
 import com.jarvis.ai.gemini.ToolExecutionResult
+import com.jarvis.ai.persona.MemoryScope
+import com.jarvis.ai.persona.PersonaId
 import com.jarvis.ai.service.ScreenCaptureConsentActivity
 import org.json.JSONArray
 
@@ -23,8 +25,17 @@ class JarvisActionEngine(
     private val hardwareController: HardwareController,
     private val termuxController: TermuxController,
     private val researchEngine: ResearchEngine,
-    private val reminderScheduler: ReminderScheduler
+    private val reminderScheduler: ReminderScheduler,
+    /**
+     * Active persona provider (shared Gemini client/tools for both personas;
+     * persona only scopes memories and tool-result attribution). Defaults to
+     * JARVIS so existing constructions keep their original behaviour.
+     */
+    private val personaProvider: () -> PersonaId = { PersonaId.JARVIS }
 ) {
+
+    private fun activePersona(): PersonaId = runCatching { personaProvider() }
+        .getOrDefault(PersonaId.JARVIS)
 
     suspend fun execute(call: GeminiToolCall): ToolExecutionResult {
         val args = call.args
@@ -384,24 +395,51 @@ class JarvisActionEngine(
             "save_memory" -> {
                 val fact = args.optString("fact").trim()
                 val category = args.optString("category", "general").trim()
+                // Scope defaults to the active persona. COMMON is only used when
+                // the caller explicitly asks for a shared memory.
+                val scope = MemoryScope.parseOrDefault(args.optString("scope"), activePersona())
                 if (fact.isBlank()) {
                     ToolExecutionResult(false, "Fact cannot be empty.")
                 } else if (fact.contains("AIza", ignoreCase = false) || fact.contains("password", ignoreCase = true)) {
                     ToolExecutionResult(false, "Refused to store sensitive credentials or API keys in memory.")
+                } else if (dao.findMemory(scope.storageName, fact) != null) {
+                    ToolExecutionResult(true, "Already saved in ${scope.storageName} memory: $fact")
                 } else {
-                    dao.insertMemory(MemoryFactEntity(category = category, fact = fact))
-                    ToolExecutionResult(true, "Saved to memory: $fact")
+                    dao.insertMemory(
+                        MemoryFactEntity(category = category, fact = fact, scope = scope.storageName)
+                    )
+                    val where = if (scope == MemoryScope.COMMON) "shared (COMMON) memory"
+                    else "${scope.storageName} memory"
+                    ToolExecutionResult(true, "Saved to $where: $fact")
                 }
             }
 
             "recall_memories" -> {
                 val query = args.optString("query")
-                val list = if (query.isBlank()) dao.getRecentMemories(10) else dao.searchMemories(query)
-                if (list.isEmpty()) ToolExecutionResult(true, "No matching memories found.")
-                else ToolExecutionResult(
-                    true,
-                    list.joinToString("\n") { "[${it.category}] ${it.fact}" }
-                )
+                val requested = MemoryScope.parseOrDefault(args.optString("scope"), activePersona())
+                val ownScope = MemoryScope.ofPersona(activePersona())
+                if (requested != MemoryScope.COMMON && requested != ownScope) {
+                    // Never leak the other persona's private memories, even if asked.
+                    ToolExecutionResult(
+                        true,
+                        "No matching memories found. (Private ${requested.storageName} memories " +
+                            "are not accessible from ${activePersona().displayName}.)"
+                    )
+                } else {
+                    val list = if (query.isBlank()) {
+                        dao.getMemoriesForScope(requested.storageName, 10)
+                    } else {
+                        dao.searchMemoriesForScope(requested.storageName, query)
+                    }
+                    if (list.isEmpty()) ToolExecutionResult(true, "No matching memories found.")
+                    else ToolExecutionResult(
+                        true,
+                        list.joinToString("\n") {
+                            val tag = if (it.scope == MemoryScope.COMMON.storageName) "shared" else it.scope
+                            "[$tag/${it.category}] ${it.fact}"
+                        }
+                    )
+                }
             }
 
             else -> ToolExecutionResult(false, "Unknown tool: ${call.name}")

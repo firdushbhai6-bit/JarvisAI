@@ -11,6 +11,11 @@ import com.jarvis.ai.gemini.GeminiChatTurn
 import com.jarvis.ai.gemini.GeminiClient
 import com.jarvis.ai.intelligence.JarvisIntelligenceEngine
 import com.jarvis.ai.gemini.JarvisUiState
+import com.jarvis.ai.persona.MemoryScope
+import com.jarvis.ai.persona.PersonaId
+import com.jarvis.ai.persona.PersonaManager
+import com.jarvis.ai.persona.PersonaPrompts
+import com.jarvis.ai.persona.PersonaSwitchParser
 import com.jarvis.ai.voice.JarvisVoiceEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -25,7 +30,8 @@ class JarvisBrain(
     private val geminiClient: GeminiClient,
     private val actionEngine: JarvisActionEngine,
     val voiceEngine: JarvisVoiceEngine,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val personaManager: PersonaManager
 ) {
     private val _uiState = MutableStateFlow<JarvisUiState>(JarvisUiState.Idle)
     val uiState: StateFlow<JarvisUiState> = _uiState.asStateFlow()
@@ -67,14 +73,43 @@ class JarvisBrain(
     }
 
     fun submitUserQuery(rawText: String, speakReply: Boolean = true) {
-        val text = rawText.trim()
-        if (text.isBlank()) return
+        val initialText = rawText.trim()
+        if (initialText.isBlank()) return
+
+        // Capture the persona for THIS turn before doing anything async, so a
+        // mid-turn switch can never mix prompt/history/memory/voice.
+        val capturedPersona = personaManager.current
 
         cancelActiveTurn()
         requestCancelled = false
 
         activeRequestJob = scope.launch {
-            dao.insertMessage(ChatMessageEntity(role = "user", content = text))
+            // ---- Persona switch commands (anchored EN/HI/Hinglish) ----
+            val switch = PersonaSwitchParser.parse(initialText, capturedPersona)
+            var persona = capturedPersona
+            var text = initialText
+            if (switch != null && switch.target != capturedPersona) {
+                personaManager.switchTo(switch.target)
+                persona = switch.target
+                if (switch.remainder.isBlank()) {
+                    // Pure switch: not stored in either persona's history.
+                    val greeting = greetingForSwitch(switch.target)
+                    _lastResponse.value = greeting
+                    if (speakReply) {
+                        _uiState.value = JarvisUiState.Speaking(greeting)
+                        voiceEngine.speakAsPersona(greeting, switch.target)
+                    } else {
+                        _uiState.value = JarvisUiState.Idle
+                        voiceEngine.resumeListeningAfterTurn()
+                    }
+                    return@launch
+                }
+                text = switch.remainder
+            }
+
+            dao.insertMessage(
+                ChatMessageEntity(role = "user", content = text, persona = persona.name)
+            )
             _uiState.value = JarvisUiState.Thinking("Thinking...")
 
             val lower = text.lowercase()
@@ -93,9 +128,13 @@ class JarvisBrain(
                 acc.captureSnapshot()
             }
 
-            val recentMemories = dao.getRecentMemories(12)
+            // Memories visible to this persona only: own scope + explicitly shared COMMON.
+            val recentMemories = dao.getMemoriesForScope(MemoryScope.ofPersona(persona).storageName, 12)
             val memoryBlock = if (recentMemories.isNotEmpty()) {
-                "\nUser Persistent Memories:\n" + recentMemories.joinToString("\n") { "- [${it.category}] ${it.fact}" }
+                "\nUser Persistent Memories:\n" + recentMemories.joinToString("\n") {
+                    val tag = if (it.scope == MemoryScope.COMMON.storageName) "shared" else it.scope
+                    "- [$tag/${it.category}] ${it.fact}"
+                }
             } else ""
 
             val screenBlock = if (awareness != ScreenAwarenessMode.OFF) {
@@ -108,18 +147,35 @@ class JarvisBrain(
                 else -> "Language: Match user's language (English, Hindi, or Hinglish)."
             }
 
-            val systemPrompt = buildString {
-                appendLine("Your name is ${configStore.assistantName}.")
-                appendLine(configStore.customSystemPrompt)
-                appendLine(intelligenceEngine.buildInstructions(text))
-                appendLine("REMINDERS AND ALARMS: When the user asks to set a reminder or alarm, first call get_current_time to obtain the device-local date, time and timezone. Resolve relative dates and times against that result, convert the intended instant to Unix epoch milliseconds, and call schedule_reminder or schedule_alarm. Never guess an ambiguous date or time; ask one concise clarification. Never schedule a time in the past. For listing or cancellation, use list_scheduled_items or cancel_scheduled_item. Report whether scheduling is exact or approximate exactly as the tool reports.")
-                appendLine(langPref)
-                appendLine("WhatsApp: use find_contact first, then send_whatsapp_message only for an explicit user request. Do not ask for an extra confirmation for each message. Never claim delivery is confirmed without evidence.")
-                if (memoryBlock.isNotBlank()) appendLine(memoryBlock)
-                if (screenBlock.isNotBlank()) appendLine(screenBlock)
+            val systemPrompt = if (persona == PersonaId.JARVIS) {
+                buildString {
+                    appendLine("Your name is ${configStore.assistantName}.")
+                    appendLine(configStore.customSystemPrompt)
+                    appendLine(intelligenceEngine.buildInstructions(text))
+                    appendLine("REMINDERS AND ALARMS: When the user asks to set a reminder or alarm, first call get_current_time to obtain the device-local date, time and timezone. Resolve relative dates and times against that result, convert the intended instant to Unix epoch milliseconds, and call schedule_reminder or schedule_alarm. Never guess an ambiguous date or time; ask one concise clarification. Never schedule a time in the past. For listing or cancellation, use list_scheduled_items or cancel_scheduled_item. Report whether scheduling is exact or approximate exactly as the tool reports.")
+                    appendLine(langPref)
+                    appendLine("WhatsApp: use find_contact first, then send_whatsapp_message only for an explicit user request. Do not ask for an extra confirmation for each message. Never claim delivery is confirmed without evidence.")
+                    if (memoryBlock.isNotBlank()) appendLine(memoryBlock)
+                    if (screenBlock.isNotBlank()) appendLine(screenBlock)
+                }
+            } else {
+                buildString {
+                    appendLine("Your name is ${configStore.mayaAssistantName}.")
+                    appendLine(
+                        configStore.mayaCustomSystemPrompt.ifBlank {
+                            PersonaPrompts.MAYA_DEFAULT_BASE
+                        }
+                    )
+                    appendLine(intelligenceEngine.buildInstructions(text))
+                    appendLine(PersonaPrompts.MAYA_OPERATIONAL_SUFFIX)
+                    appendLine(langPref)
+                    if (memoryBlock.isNotBlank()) appendLine(memoryBlock)
+                    if (screenBlock.isNotBlank()) appendLine(screenBlock)
+                }
             }
 
-            val historyTurns = dao.getRecentMessages(14)
+            // Newest-first from DAO; reverse to chronological, drop the current query.
+            val historyTurns = dao.getRecentMessages(persona.name, 14)
                 .reversed()
                 .dropLast(1) // exclude current message just inserted
                 .map {
@@ -153,7 +209,8 @@ class JarvisBrain(
                         ChatMessageEntity(
                             role = "tool",
                             content = res.message,
-                            toolName = toolCall.name
+                            toolName = toolCall.name,
+                            persona = persona.name
                         )
                     )
                     res
@@ -164,11 +221,13 @@ class JarvisBrain(
 
             result.fold(
                 onSuccess = { reply ->
-                    dao.insertMessage(ChatMessageEntity(role = "assistant", content = reply))
+                    dao.insertMessage(
+                        ChatMessageEntity(role = "assistant", content = reply, persona = persona.name)
+                    )
                     _lastResponse.value = reply
                     if (speakReply) {
                         _uiState.value = JarvisUiState.Speaking(reply)
-                        voiceEngine.speak(reply)
+                        voiceEngine.speakAsPersona(reply, persona)
                     } else {
                         _uiState.value = JarvisUiState.Idle
                         voiceEngine.resumeListeningAfterTurn()
@@ -177,16 +236,28 @@ class JarvisBrain(
                 onFailure = { err ->
                     if (err is InterruptedException) return@launch
                     val msg = err.message ?: "Unknown error communicating with Gemini."
-                    dao.insertMessage(ChatMessageEntity(role = "assistant", content = "Error: $msg"))
+                    dao.insertMessage(
+                        ChatMessageEntity(role = "assistant", content = "Error: $msg", persona = persona.name)
+                    )
                     _lastResponse.value = msg
                     _uiState.value = JarvisUiState.Error(msg)
                     if (speakReply) {
-                        voiceEngine.speak(msg)
+                        voiceEngine.speakAsPersona(msg, persona)
                     } else {
                         voiceEngine.resumeListeningAfterTurn()
                     }
                 }
             )
+        }
+    }
+
+    private fun greetingForSwitch(target: PersonaId): String {
+        return if (target == PersonaId.MAYA) {
+            val rotation = configStore.mayaGreetingRotation
+            configStore.mayaGreetingRotation = rotation + 1
+            PersonaManager.greetingFor(target, rotation)
+        } else {
+            PersonaManager.greetingFor(target, 0)
         }
     }
 }

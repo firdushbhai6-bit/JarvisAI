@@ -315,6 +315,12 @@ class JarvisFloatingService : Service() {
                 updateNotification(status)
             }
         }
+        // Floating bubble accent follows the active persona (cyan JARVIS / rose MAYA).
+        serviceScope.launch {
+            app.personaManager.activePersona.collect { persona ->
+                bubbleLabel?.setPersonaAccent(persona == com.jarvis.ai.persona.PersonaId.MAYA)
+            }
+        }
     }
 
     private fun updateNotification(status: String) {
@@ -341,8 +347,9 @@ class JarvisFloatingService : Service() {
         )
         val micActionTitle = if (app.voiceEngine.isBackgroundLoopActive.value) "Pause Mic" else "Resume Mic"
 
+        val personaName = app.personaManager.current.displayName
         return NotificationCompat.Builder(this, JarvisApplication.CHANNEL_FLOATING_HUD)
-            .setContentTitle("JARVIS AI • Background Voice Active")
+            .setContentTitle("$personaName • Background Voice Active")
             .setContentText(status)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
@@ -382,11 +389,37 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
     private val bounds = RectF()
     private var active = false
 
+    // Persona accent: JARVIS = original cyan (unchanged); MAYA = rose/violet.
+    private var accentMain = Color.rgb(0, 229, 255)
+    private var accentRing = Color.rgb(0, 190, 255)
+    private var accentGlowEnd = Color.rgb(0, 145, 255)
+    private var accentHalo = Color.argb(75, 0, 229, 255)
+    private var accentHaloMid = Color.argb(35, 0, 100, 255)
+
     fun setActive(value: Boolean) {
         if (active != value) {
             active = value
             invalidate()
         }
+    }
+
+    fun setPersonaAccent(maya: Boolean) {
+        val main = if (maya) Color.rgb(255, 110, 199) else Color.rgb(0, 229, 255)
+        if (accentMain == main) return
+        if (maya) {
+            accentMain = Color.rgb(255, 110, 199)
+            accentRing = Color.rgb(255, 64, 160)
+            accentGlowEnd = Color.rgb(186, 104, 255)
+            accentHalo = Color.argb(75, 255, 110, 199)
+            accentHaloMid = Color.argb(35, 160, 80, 255)
+        } else {
+            accentMain = Color.rgb(0, 229, 255)
+            accentRing = Color.rgb(0, 190, 255)
+            accentGlowEnd = Color.rgb(0, 145, 255)
+            accentHalo = Color.argb(75, 0, 229, 255)
+            accentHaloMid = Color.argb(35, 0, 100, 255)
+        }
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -403,8 +436,8 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
             shader = RadialGradient(
                 cx, cy, r,
                 intArrayOf(
-                    Color.argb(75, 0, 229, 255),
-                    Color.argb(35, 0, 100, 255),
+                    accentHalo,
+                    accentHaloMid,
                     Color.TRANSPARENT
                 ),
                 null,
@@ -422,7 +455,7 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = r * 0.075f
         paint.color = if (active) Color.rgb(255, 179, 0)
-                      else Color.rgb(0, 229, 255)
+                      else accentMain
         paint.setShadowLayer(r * 0.16f, 0f, 0f, paint.color)
         canvas.drawCircle(cx, cy, r * 0.82f, paint)
         paint.clearShadowLayer()
@@ -435,7 +468,7 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
                    cx + r * 0.69f, cy + r * 0.69f)
         paint.strokeWidth = r * 0.09f
         paint.strokeCap = Paint.Cap.SQUARE
-        paint.color = Color.rgb(0, 190, 255)
+        paint.color = accentRing
 
         for (i in 0 until 8) {
             canvas.drawArc(bounds, i * 45f + 5f, 27f, false, paint)
@@ -452,7 +485,7 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
         canvas.save()
         canvas.rotate((time % 7000L) * -0.052f, cx, cy)
         paint.strokeWidth = r * 0.055f
-        paint.color = Color.rgb(0, 235, 255)
+        paint.color = accentMain
         for (i in 0 until 12) {
             val angle = Math.toRadians((i * 30).toDouble())
             val inner = r * 0.55f
@@ -473,8 +506,8 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
             cx - r * 0.12f, cy - r * 0.12f, r * 0.48f,
             intArrayOf(
                 Color.WHITE,
-                Color.rgb(90, 235, 255),
-                Color.rgb(0, 145, 255),
+                accentMain,
+                accentGlowEnd,
                 Color.rgb(0, 45, 115)
             ),
             null,

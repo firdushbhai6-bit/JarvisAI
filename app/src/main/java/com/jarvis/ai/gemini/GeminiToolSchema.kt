@@ -267,9 +267,14 @@ object GeminiToolSchema {
         declarations.put(
             fn(
                 name = "recall_memories",
-                description = "Search stored persistent memories for relevant user preferences or past context.",
+                description = "Search stored persistent memories for relevant user preferences or past context. You can only access your own persona's memories plus explicitly shared (common) ones.",
                 props = mapOf(
-                    "query" to prop("string", "Keyword to search in memory.")
+                    "query" to prop("string", "Keyword to search in memory."),
+                    "scope" to prop(
+                        "string",
+                        "Optional: 'jarvis', 'maya' or 'common'. Defaults to your own persona plus shared memories. " +
+                            "The other persona's private memories are never accessible."
+                    )
                 ),
                 required = listOf("query")
             )

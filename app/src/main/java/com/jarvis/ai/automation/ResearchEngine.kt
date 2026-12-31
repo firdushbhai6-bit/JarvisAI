@@ -22,7 +22,9 @@ data class WebSearchResult(
 class ResearchEngine(
     private val geminiClient: GeminiClient,
     private val configStore: SecureConfigStore,
-    private val dao: JarvisDao
+    private val dao: JarvisDao,
+    private val personaProvider: () -> com.jarvis.ai.persona.PersonaId =
+        { com.jarvis.ai.persona.PersonaId.JARVIS }
 ) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -141,7 +143,8 @@ class ResearchEngine(
             val report = ResearchReportEntity(
                 query = topic,
                 summary = summary,
-                sourcesJson = JSONArray(sourceUrls).toString()
+                sourcesJson = JSONArray(sourceUrls).toString(),
+                persona = runCatching { personaProvider().name }.getOrDefault("JARVIS")
             )
             val id = dao.insertResearchReport(report)
             report.copy(id = id)

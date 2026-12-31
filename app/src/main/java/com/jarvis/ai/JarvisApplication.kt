@@ -14,6 +14,7 @@ import com.jarvis.ai.automation.TermuxController
 import com.jarvis.ai.data.db.JarvisDatabase
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiClient
+import com.jarvis.ai.persona.PersonaManager
 import com.jarvis.ai.voice.JarvisVoiceEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,8 @@ class JarvisApplication : Application() {
         private set
     lateinit var brain: JarvisBrain
         private set
+    lateinit var personaManager: PersonaManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -54,12 +57,18 @@ class JarvisApplication : Application() {
         database = JarvisDatabase.getInstance(this)
         val dao = database.jarvisDao()
 
+        // One shared brain (single Gemini client/key/model + one action
+        // engine) for both personas; PersonaManager only decides identity,
+        // prompt, history/memory scope and voice per turn.
+        personaManager = PersonaManager(configStore)
+        val personaProvider = { personaManager.current }
+
         geminiClient = GeminiClient()
-        appLauncher = AppLauncher(this, dao)
+        appLauncher = AppLauncher(this, dao, personaProvider)
         contactsCaller = ContactsCaller(this)
         hardwareController = HardwareController(this)
         termuxController = TermuxController(this)
-        researchEngine = ResearchEngine(geminiClient, configStore, dao)
+        researchEngine = ResearchEngine(geminiClient, configStore, dao, personaProvider)
         actionEngine = JarvisActionEngine(
             context = this,
             configStore = configStore,
@@ -69,16 +78,18 @@ class JarvisApplication : Application() {
             hardwareController = hardwareController,
             termuxController = termuxController,
             researchEngine = researchEngine,
-            reminderScheduler = ReminderScheduler(this)
+            reminderScheduler = ReminderScheduler(this),
+            personaProvider = personaProvider
         )
-        voiceEngine = JarvisVoiceEngine(this, configStore, appScope)
+        voiceEngine = JarvisVoiceEngine(this, configStore, appScope, personaProvider)
         brain = JarvisBrain(
             configStore = configStore,
             dao = dao,
             geminiClient = geminiClient,
             actionEngine = actionEngine,
             voiceEngine = voiceEngine,
-            scope = appScope
+            scope = appScope,
+            personaManager = personaManager
         )
     }
 
