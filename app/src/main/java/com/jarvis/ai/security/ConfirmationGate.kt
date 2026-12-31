@@ -322,16 +322,18 @@ class ConfirmationGate(
             }
             if (call.name == "write_termux_file") return GateDecision.SPOKEN_CONFIRM
             if (!requiresConfirmation(call)) return GateDecision.DIRECT
-            return if (userCommandAuthorizes(call, userCommandText) ||
-                isExplicitCommandTurn(userCommandText)
-            ) {
-                // The user's own utterance is an explicit command turn (or
-                // names this exact target): the command itself authorizes
-                // ordinary actions -- no confirmation round-trip. Financial
-                // and destructive-Termux classifications above still win.
-                GateDecision.DIRECT
-            } else {
-                GateDecision.SPOKEN_CONFIRM
+            return when {
+                userCommandAuthorizes(call, userCommandText) -> GateDecision.DIRECT
+                // The user's own utterance is an explicit command turn: the
+                // command itself authorizes that turn's ordinary work -- no
+                // confirmation round-trip. Financial and destructive-Termux
+                // classifications above still win, and person-payload tools
+                // (call/WhatsApp) still need the named person/message to
+                // have come from the user (see below).
+                isExplicitCommandTurn(userCommandText) &&
+                    !targetsUnutteredPersonPayload(call, userCommandText) ->
+                    GateDecision.DIRECT
+                else -> GateDecision.SPOKEN_CONFIRM
             }
         }
 
@@ -398,6 +400,22 @@ class ConfirmationGate(
                 else -> false
             }
         }
+
+        /**
+         * Person-payload carve-out for explicit command turns: a command
+         * verb alone never authorizes calling a person the user did not
+         * name ("पापा को कॉल करो" must not silently call राहुल), nor
+         * sending message text the user never dictated. Those two tools
+         * keep the provenance requirement -- one spoken question beats
+         * acting on a wrong/invented recipient. Everything else (clicks,
+         * typing, opening, navigating) follows the command directly.
+         */
+        private fun targetsUnutteredPersonPayload(
+            call: GeminiToolCall,
+            userCommandText: String
+        ): Boolean =
+            (call.name == "make_call" || call.name == "send_whatsapp_message") &&
+                !userCommandAuthorizes(call, userCommandText)
 
         private val COMMAND_VERBS: Set<String> = setOf(
             // Hindi / Hinglish imperatives

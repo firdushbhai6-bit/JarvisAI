@@ -487,4 +487,34 @@ class ConfirmationGateTest {
         )
     }
 
+
+    @Test
+    fun `explicit command still gates wrong-recipient calls and invented messages`() {
+        // Person-payload carve-out: a command verb alone never authorizes
+        // calling someone the user did not name...
+        val rahulCall = call("make_call", """{"contact_name":"राहुल"}""")
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(rahulCall, "पापा को कॉल करो")
+        )
+        // ...nor sending message text the user never dictated:
+        val invented = call(
+            "send_whatsapp_message",
+            """{"contact_name":"राहुल","message":"आपका खाता बंद हो गया है"}"""
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(invented, "WhatsApp पर राहुल को मैसेज भेजो")
+        )
+        // ...but the named, user-dictated send executes directly:
+        val dictated = call(
+            "send_whatsapp_message",
+            """{"contact_name":"राहुल","message":"कल मिलते हैं"}"""
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(dictated, "WhatsApp पर राहुल को बोलो कल मिलते हैं")
+        )
+    }
+
 }
