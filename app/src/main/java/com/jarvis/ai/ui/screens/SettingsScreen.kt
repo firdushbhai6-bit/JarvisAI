@@ -64,6 +64,13 @@ fun SettingsScreen(
     val apiStatus by vm.apiTestStatus.collectAsState()
     val voices by vm.availableVoices.collectAsState()
     val isAccessibility by vm.isAccessibilityConnected.collectAsState()
+    val voiceProfileExists by vm.voiceProfileExists.collectAsState()
+    val voiceEnrollmentBusy by vm.voiceEnrollmentBusy.collectAsState()
+    val voiceEnrollmentPrompt by vm.voiceEnrollmentPrompt.collectAsState()
+    val voiceEnrollmentWaiting by vm.voiceEnrollmentWaiting.collectAsState()
+    val voiceEnrollmentRecording by vm.voiceEnrollmentRecording.collectAsState()
+    val voiceEnrollmentProgress by vm.voiceEnrollmentProgress.collectAsState()
+    val voiceEnrollmentStatus by vm.voiceEnrollmentStatus.collectAsState()
 
     var apiKey by remember { mutableStateOf(vm.config.geminiApiKey) }
     var showKey by remember { mutableStateOf(false) }
@@ -356,6 +363,142 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        // Voice Identity Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(JarvisCard, RoundedCornerShape(12.dp))
+                .border(1.dp, JarvisCyan.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                "VOICE IDENTITY & ENROLLMENT",
+                color = JarvisCyan,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                if (voiceProfileExists) "Personal voice profile: ENROLLED"
+                else "Personal voice profile: NOT ENROLLED",
+                color = if (voiceProfileExists) JarvisGreen else JarvisAmber,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                "Enroll your natural voice once. JARVIS stores encrypted speaker embeddings, not your raw enrollment recordings.",
+                color = JarvisMuted,
+                fontSize = 12.sp
+            )
+
+            if (voiceEnrollmentBusy) {
+                Text(
+                    "Enrollment progress: $voiceEnrollmentProgress / 6",
+                    color = JarvisCyan,
+                    fontSize = 12.sp
+                )
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = (voiceEnrollmentProgress / 6f).coerceIn(0f, 1f),
+                    modifier = Modifier.fillMaxWidth(),
+                    color = JarvisCyan
+                )
+            }
+
+            if (voiceEnrollmentPrompt.isNotBlank()) {
+                Text(
+                    "SAMPLE ${voiceEnrollmentProgress + 1} OF 6",
+                    color = JarvisAmber,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    voiceEnrollmentPrompt,
+                    color = JarvisText,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    if (voiceEnrollmentWaiting) "पहले START RECORDING दबाएँ, फिर ऊपर दिया गया वाक्य सामान्य आवाज़ में बोलें।"
+                    else if (voiceEnrollmentRecording) "Recording चल रही है — अभी पूरा वाक्य बोलें।"
+                    else "अगला sample तैयार हो रहा है।",
+                    color = JarvisMuted,
+                    fontSize = 12.sp
+                )
+                if (voiceEnrollmentWaiting) {
+                    Button(
+                        onClick = { vm.confirmVoiceEnrollmentSample() },
+                        enabled = voiceEnrollmentBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = JarvisCyan,
+                            contentColor = JarvisBg
+                        )
+                    ) {
+                        Text("START RECORDING")
+                    }
+                } else if (voiceEnrollmentRecording) {
+                    Text(
+                        "● RECORDING — SPEAK NOW",
+                        color = JarvisGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            } else if (!voiceEnrollmentBusy) {
+                Button(
+                    onClick = { vm.startVoiceEnrollment() },
+                    enabled = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JarvisCyan,
+                        contentColor = JarvisBg
+                    )
+                ) {
+                    Text(if (voiceProfileExists) "RE-ENROLL VOICE" else "ENROLL MY VOICE")
+                }
+
+                if (ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    Text(
+                        "पहले Microphone permission दें।",
+                        color = JarvisAmber,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            if (voiceEnrollmentStatus.isNotBlank()) {
+                Text(
+                    voiceEnrollmentStatus,
+                    color = JarvisMuted,
+                    fontSize = 12.sp
+                )
+            }
+
+            if (voiceProfileExists && !voiceEnrollmentBusy) {
+                OutlinedButton(
+                    onClick = { vm.resetVoiceProfile() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("RESET SAVED VOICE PROFILE", color = JarvisAmber)
+                }
+            }
+
+            Text(
+                "Note: Voice similarity is not reliable liveness detection. Keep explicit confirmation for sensitive actions.",
+                color = JarvisMuted,
+                fontSize = 11.sp
+            )
         }
 
         // Permissions Card
