@@ -17,44 +17,19 @@ class TermuxController(private val context: Context) {
         }
     }
 
+    /**
+     * Validates a model-supplied command against TermuxCommandPolicy.
+     * Rejected commands never dispatch. Allowed and RequiresConfirmation
+     * commands pass this layer; confirmation is enforced upstream by the
+     * ConfirmationGate in JarvisActionEngine (defense in depth: this layer
+     * alone can still hard-reject destructive/uninspectable commands).
+     */
     fun validateCommand(command: String): Pair<Boolean, String> {
-        val trimmed = command.trim()
-
-        if (trimmed.isBlank()) return false to "Command cannot be empty."
-        if (trimmed.length > MAX_COMMAND_LENGTH) {
-            return false to "Command exceeds the maximum allowed length."
+        return when (val verdict = TermuxCommandPolicy.classify(command)) {
+            is TermuxCommandPolicy.Verdict.Rejected ->
+                false to verdict.reason
+            else -> true to "OK"
         }
-
-        if (trimmed.any { it.isISOControl() }) {
-            return false to "Control characters and multiline commands are not allowed."
-        }
-
-        if (trimmed.any { it in SHELL_OPERATORS }) {
-            return false to "Shell chaining, redirection and command substitution are not allowed."
-        }
-
-        val tokens = trimmed.split(Regex("\\s+"))
-        val executable = tokens.firstOrNull()
-            ?.substringAfterLast('/')
-            ?.lowercase()
-            ?: return false to "Invalid command."
-
-        if (executable in BLOCKED_COMMANDS ||
-            executable.startsWith("mkfs") ||
-            executable.startsWith("termux-reset")
-        ) {
-            return false to "Blocked potentially destructive command: '$executable'."
-        }
-
-        val lower = trimmed.lowercase()
-        if (lower.contains("git reset --hard") ||
-            lower.contains("git clean -") ||
-            Regex("""\bfind\b.*\s-delete\b""").containsMatchIn(lower)
-        ) {
-            return false to "Blocked destructive command pattern."
-        }
-
-        return true to "OK"
     }
 
     private fun validateWorkdir(workdir: String?): Pair<Boolean, String> {
@@ -187,15 +162,8 @@ class TermuxController(private val context: Context) {
         private const val MAX_COMMAND_LENGTH = 8192
         private const val MAX_FILE_LENGTH = 1_048_576
 
-        private const val SHELL_OPERATORS = ";|&><`\\" + "$" + "(){}"
 
         private val SAFE_PATH = Regex("""[A-Za-z0-9._/-]+""")
 
-        private val BLOCKED_COMMANDS = setOf(
-            "rm", "rmdir", "dd", "shred", "wipe",
-            "chmod", "chown", "reboot", "shutdown",
-            "halt", "poweroff", "su", "sudo", "doas",
-            "chroot", "mount", "umount"
-        )
     }
 }

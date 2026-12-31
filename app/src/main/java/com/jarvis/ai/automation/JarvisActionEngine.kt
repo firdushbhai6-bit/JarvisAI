@@ -11,6 +11,9 @@ import com.jarvis.ai.data.security.ScreenAwarenessMode
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiToolCall
 import com.jarvis.ai.gemini.ToolExecutionResult
+import com.jarvis.ai.persona.MemoryScope
+import com.jarvis.ai.persona.PersonaId
+import com.jarvis.ai.security.ConfirmationGate
 import com.jarvis.ai.service.ScreenCaptureConsentActivity
 import org.json.JSONArray
 
@@ -23,10 +26,66 @@ class JarvisActionEngine(
     private val hardwareController: HardwareController,
     private val termuxController: TermuxController,
     private val researchEngine: ResearchEngine,
-    private val reminderScheduler: ReminderScheduler
+    private val reminderScheduler: ReminderScheduler,
+    /**
+     * Active persona provider (shared Gemini client/tools for both personas;
+     * persona only scopes memories and tool-result attribution). Defaults to
+     * JARVIS so existing constructions keep their original behaviour.
+     */
+    private val personaProvider: () -> PersonaId = { PersonaId.JARVIS },
+    /**
+     * Shared execution-layer confirmation gate (P0-1). JARVIS and MAYA use
+     * the SAME gate instance via JarvisApplication; neither persona, prompt
+     * content, screen/web/memory content, nor tool output can bypass it.
+     */
+    private val confirmationGate: ConfirmationGate = ConfirmationGate()
 ) {
 
+    private fun activePersona(): PersonaId = runCatching { personaProvider() }
+        .getOrDefault(PersonaId.JARVIS)
+
+    /**
+     * Security pre-check executed before ANY tool runs.
+     * Returns a failure result to short-circuit execution, or null to proceed.
+     * - make_call / send_whatsapp_message / write_termux_file: always gated.
+     * - run_termux_command: TermuxCommandPolicy classification decides
+     *   (Rejected = never runs; RequiresConfirmation = gated; Allowed = runs).
+     * - everything else (read-only/harmless): runs normally.
+     */
+    private fun securityPreCheck(call: GeminiToolCall): ToolExecutionResult? {
+        if (call.name == "run_termux_command") {
+            when (val verdict = TermuxCommandPolicy.classify(call.args.optString("command"))) {
+                is TermuxCommandPolicy.Verdict.Rejected ->
+                    return ToolExecutionResult(false, "Blocked by Termux security policy: ${verdict.reason}")
+                is TermuxCommandPolicy.Verdict.RequiresConfirmation -> {
+                    // fall through to the confirmation gate below
+                }
+                TermuxCommandPolicy.Verdict.Allowed -> return null
+            }
+        }
+        // FIX 1 (Round 2): click_ui_element is always gated; type_text is
+        // gated only when submit=true. Same shared gate for both personas.
+        val needsGate = ConfirmationGate.requiresConfirmation(call) ||
+            call.name == "run_termux_command"
+        if (!needsGate) return null
+        return when (val auth = confirmationGate.authorize(call, activePersona())) {
+            ConfirmationGate.Authorization.Allowed -> null
+            is ConfirmationGate.Authorization.Blocked -> ToolExecutionResult(
+                success = false,
+                message = "CONFIRMATION_REQUIRED: This action was NOT executed. " +
+                    "It needs the user's explicit confirmation first: ${auth.pending.summary}. " +
+                    "Ask the user to confirm (say 'confirm' or tap Confirm). Do not claim it was done.",
+                data = mapOf(
+                    "confirmationId" to auth.pending.id,
+                    "confirmationSummary" to auth.pending.summary,
+                    "requiresConfirmation" to true
+                )
+            )
+        }
+    }
+
     suspend fun execute(call: GeminiToolCall): ToolExecutionResult {
+        securityPreCheck(call)?.let { return it }
         val args = call.args
         return when (call.name) {
             "schedule_reminder", "schedule_alarm" -> {
@@ -373,35 +432,79 @@ class JarvisActionEngine(
 
             "open_url" -> {
                 val url = args.optString("url")
-                val safeUrl = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // FIX 3 (Round 2): same UrlSafety policy as web research —
+                // http/https only, no localhost/private/metadata targets.
+                // Browser redirects cannot downgrade the scheme (only
+                // http/https candidates are ever handed to the browser).
+                val candidate = UrlSafety.normalizeWebUrl(url)
+                if (candidate == null) {
+                    ToolExecutionResult(
+                        false,
+                        "Blocked by URL safety policy: only http/https URLs can be opened."
+                    )
+                } else when (val verdict = UrlSafety.validatePublicUrl(candidate)) {
+                    is UrlSafety.UrlVerdict.Rejected -> ToolExecutionResult(
+                        false,
+                        "Blocked by URL safety policy: ${verdict.reason}"
+                    )
+                    UrlSafety.UrlVerdict.Allowed -> {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(candidate)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                        ToolExecutionResult(true, "Opened $candidate.")
+                    }
                 }
-                context.startActivity(intent)
-                ToolExecutionResult(true, "Opened $safeUrl.")
             }
 
             "save_memory" -> {
                 val fact = args.optString("fact").trim()
                 val category = args.optString("category", "general").trim()
+                // Scope defaults to the active persona. COMMON is only used when
+                // the caller explicitly asks for a shared memory.
+                val scope = MemoryScope.parseOrDefault(args.optString("scope"), activePersona())
                 if (fact.isBlank()) {
                     ToolExecutionResult(false, "Fact cannot be empty.")
                 } else if (fact.contains("AIza", ignoreCase = false) || fact.contains("password", ignoreCase = true)) {
                     ToolExecutionResult(false, "Refused to store sensitive credentials or API keys in memory.")
+                } else if (dao.findMemory(scope.storageName, fact) != null) {
+                    ToolExecutionResult(true, "Already saved in ${scope.storageName} memory: $fact")
                 } else {
-                    dao.insertMemory(MemoryFactEntity(category = category, fact = fact))
-                    ToolExecutionResult(true, "Saved to memory: $fact")
+                    dao.insertMemory(
+                        MemoryFactEntity(category = category, fact = fact, scope = scope.storageName)
+                    )
+                    val where = if (scope == MemoryScope.COMMON) "shared (COMMON) memory"
+                    else "${scope.storageName} memory"
+                    ToolExecutionResult(true, "Saved to $where: $fact")
                 }
             }
 
             "recall_memories" -> {
                 val query = args.optString("query")
-                val list = if (query.isBlank()) dao.getRecentMemories(10) else dao.searchMemories(query)
-                if (list.isEmpty()) ToolExecutionResult(true, "No matching memories found.")
-                else ToolExecutionResult(
-                    true,
-                    list.joinToString("\n") { "[${it.category}] ${it.fact}" }
-                )
+                val requested = MemoryScope.parseOrDefault(args.optString("scope"), activePersona())
+                val ownScope = MemoryScope.ofPersona(activePersona())
+                if (requested != MemoryScope.COMMON && requested != ownScope) {
+                    // Never leak the other persona's private memories, even if asked.
+                    ToolExecutionResult(
+                        true,
+                        "No matching memories found. (Private ${requested.storageName} memories " +
+                            "are not accessible from ${activePersona().displayName}.)"
+                    )
+                } else {
+                    val list = if (query.isBlank()) {
+                        dao.getMemoriesForScope(requested.storageName, 10)
+                    } else {
+                        dao.searchMemoriesForScope(requested.storageName, query)
+                    }
+                    if (list.isEmpty()) ToolExecutionResult(true, "No matching memories found.")
+                    else ToolExecutionResult(
+                        true,
+                        list.joinToString("\n") {
+                            val tag = if (it.scope == MemoryScope.COMMON.storageName) "shared" else it.scope
+                            "[$tag/${it.category}] ${it.fact}"
+                        }
+                    )
+                }
             }
 
             else -> ToolExecutionResult(false, "Unknown tool: ${call.name}")

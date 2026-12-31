@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.jarvis.ai.persona.MayaVoiceSelector
 import com.jarvis.ai.ui.JarvisViewModel
 import com.jarvis.ai.ui.theme.JarvisAmber
 import com.jarvis.ai.ui.theme.JarvisBg
@@ -53,6 +54,8 @@ import com.jarvis.ai.ui.theme.JarvisCyan
 import com.jarvis.ai.ui.theme.JarvisGreen
 import com.jarvis.ai.ui.theme.JarvisMuted
 import com.jarvis.ai.ui.theme.JarvisText
+import com.jarvis.ai.ui.theme.MayaCard
+import com.jarvis.ai.ui.theme.MayaRose
 
 @Composable
 fun SettingsScreen(
@@ -63,6 +66,8 @@ fun SettingsScreen(
     val models by vm.availableModels.collectAsState()
     val apiStatus by vm.apiTestStatus.collectAsState()
     val voices by vm.availableVoices.collectAsState()
+    val mayaVoices by vm.mayaVoices.collectAsState()
+    val mayaVoiceWarning by vm.mayaVoiceWarning.collectAsState()
     val isAccessibility by vm.isAccessibilityConnected.collectAsState()
 
     var apiKey by remember { mutableStateOf(vm.config.geminiApiKey) }
@@ -75,6 +80,12 @@ fun SettingsScreen(
     var temperature by remember { mutableFloatStateOf(vm.config.temperature) }
     var speechSpeed by remember { mutableFloatStateOf(vm.config.speechSpeed) }
     var speechPitch by remember { mutableFloatStateOf(vm.config.speechPitch) }
+    var mayaName by remember { mutableStateOf(vm.config.mayaAssistantName) }
+    var mayaPrompt by remember { mutableStateOf(vm.config.mayaCustomSystemPrompt) }
+    var mayaSpeechSpeed by remember { mutableFloatStateOf(vm.config.mayaSpeechSpeed) }
+    var mayaSpeechPitch by remember { mutableFloatStateOf(vm.config.mayaSpeechPitch) }
+    var mayaEnDropdownOpen by remember { mutableStateOf(false) }
+    var mayaHiDropdownOpen by remember { mutableStateOf(false) }
     var continuousListen by remember { mutableStateOf(vm.config.continuousListening) }
     var wakeWord by remember { mutableStateOf(vm.config.wakeWordEnabled) }
     var bargeIn by remember { mutableStateOf(vm.config.bargeInEnabled) }
@@ -96,6 +107,19 @@ fun SettingsScreen(
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.4.sp
         )
+        if (!vm.config.isSecureStorageAvailable) {
+            Text(
+                text = "⚠ " + (vm.config.secureStorageError ?: "Secure encrypted storage is unavailable. Settings will not persist."),
+                color = JarvisAmber,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(JarvisAmber.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                    .border(1.dp, JarvisAmber.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .padding(10.dp)
+            )
+        }
+
 
         // Gemini API Card
         Column(
@@ -356,6 +380,189 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        // MAYA Voice & Identity Card (additive — JARVIS voice settings above are untouched)
+        val mayaEnVoices = MayaVoiceSelector.candidatesForLanguage(mayaVoices, "en")
+        val mayaHiVoices = MayaVoiceSelector.candidatesForLanguage(mayaVoices, "hi")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MayaCard, RoundedCornerShape(12.dp))
+                .border(1.dp, MayaRose.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "MAYA — VOICE & IDENTITY",
+                color = MayaRose,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp
+            )
+            Text(
+                text = "Pick MAYA's own female voice and tap it to hear a preview. " +
+                    "Android does not label voice gender, so audition each one — MAYA never " +
+                    "speaks in JARVIS's voice, and her pitch control is only for naturalness, " +
+                    "never to fake a female voice.",
+                color = JarvisMuted,
+                fontSize = 11.sp
+            )
+
+            if (mayaVoices.isEmpty()) {
+                Text(
+                    text = "⚠ No installed English/Hindi voices detected yet. Install a voice pack " +
+                        "in Android Settings → Accessibility → Text-to-speech output, then tap Refresh.",
+                    color = JarvisAmber,
+                    fontSize = 12.sp
+                )
+            }
+            if (!mayaVoiceWarning.isNullOrBlank()) {
+                Text(
+                    text = "⚠ $mayaVoiceWarning",
+                    color = JarvisAmber,
+                    fontSize = 12.sp
+                )
+            }
+
+            OutlinedButton(onClick = { vm.refreshMayaVoices() }, modifier = Modifier.fillMaxWidth()) {
+                Text("Refresh installed voices")
+            }
+
+            // English voice picker
+            if (mayaEnVoices.isEmpty()) {
+                Text("English voice: none installed", color = JarvisMuted, fontSize = 12.sp)
+            } else {
+                Box {
+                    OutlinedButton(
+                        onClick = { mayaEnDropdownOpen = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "MAYA English voice: " +
+                                vm.config.mayaSelectedVoiceNameEn.ifBlank { "Tap to audition & pick" },
+                            color = MayaRose,
+                            fontSize = 12.sp
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = mayaEnDropdownOpen,
+                        onDismissRequest = { mayaEnDropdownOpen = false }
+                    ) {
+                        mayaEnVoices.forEach { v ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "${v.name} (${v.languageTag})" +
+                                            if (v.requiresNetwork) " • 🌐 Network required" else " • Offline ✓" +
+                                            if (v.nameHint.isNotBlank()) " • hint: ${v.nameHint}" else ""
+                                    )
+                                },
+                                onClick = {
+                                    vm.selectMayaVoice("en", v.name)
+                                    vm.previewMayaVoice(v.name, "en")
+                                    mayaEnDropdownOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Hindi voice picker
+            if (mayaHiVoices.isEmpty()) {
+                Text("Hindi voice: none installed", color = JarvisMuted, fontSize = 12.sp)
+            } else {
+                Box {
+                    OutlinedButton(
+                        onClick = { mayaHiDropdownOpen = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "MAYA हिन्दी आवाज़: " +
+                                vm.config.mayaSelectedVoiceNameHi.ifBlank { "सुनने के लिए टैप करें" },
+                            color = MayaRose,
+                            fontSize = 12.sp
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = mayaHiDropdownOpen,
+                        onDismissRequest = { mayaHiDropdownOpen = false }
+                    ) {
+                        mayaHiVoices.forEach { v ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "${v.name} (${v.languageTag})" +
+                                            if (v.requiresNetwork) " • 🌐 Network required" else " • Offline ✓" +
+                                            if (v.nameHint.isNotBlank()) " • hint: ${v.nameHint}" else ""
+                                    )
+                                },
+                                onClick = {
+                                    vm.selectMayaVoice("hi", v.name)
+                                    vm.previewMayaVoice(v.name, "hi")
+                                    mayaHiDropdownOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text("MAYA Speech Speed: ${String.format("%.2fx", mayaSpeechSpeed)}", color = JarvisText, fontSize = 12.sp)
+            Slider(
+                value = mayaSpeechSpeed,
+                onValueChange = {
+                    mayaSpeechSpeed = it
+                    vm.config.mayaSpeechSpeed = it
+                },
+                valueRange = 0.6f..1.8f
+            )
+
+            Text("MAYA Voice Pitch: ${String.format("%.2f", mayaSpeechPitch)}", color = JarvisText, fontSize = 12.sp)
+            Slider(
+                value = mayaSpeechPitch,
+                onValueChange = {
+                    mayaSpeechPitch = it
+                    vm.config.mayaSpeechPitch = it
+                },
+                valueRange = 0.6f..1.4f
+            )
+
+            OutlinedTextField(
+                value = mayaName,
+                onValueChange = {
+                    mayaName = it
+                    vm.config.mayaAssistantName = it
+                },
+                label = { Text("MAYA display name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MayaRose,
+                    unfocusedBorderColor = MayaRose.copy(alpha = 0.4f),
+                    focusedTextColor = JarvisText,
+                    unfocusedTextColor = JarvisText
+                )
+            )
+
+            OutlinedTextField(
+                value = mayaPrompt,
+                onValueChange = {
+                    mayaPrompt = it
+                    vm.config.mayaCustomSystemPrompt = it
+                },
+                label = { Text("MAYA custom system prompt (blank = default warm persona)") },
+                minLines = 3,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MayaRose,
+                    unfocusedBorderColor = MayaRose.copy(alpha = 0.4f),
+                    focusedTextColor = JarvisText,
+                    unfocusedTextColor = JarvisText
+                )
+            )
         }
 
         // Permissions Card

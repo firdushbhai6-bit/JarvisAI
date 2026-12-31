@@ -258,7 +258,12 @@ object GeminiToolSchema {
                 description = "Save a useful user preference, contact alias, or personal fact to persistent memory. Never store passwords or API keys.",
                 props = mapOf(
                     "fact" to prop("string", "Fact or preference to remember."),
-                    "category" to prop("string", "One of: preference, context, contact_alias, general")
+                    "category" to prop("string", "One of: preference, context, contact_alias, general"),
+                    "scope" to prop(
+                        "string",
+                        "Optional memory scope: 'jarvis', 'maya' or 'common'. Defaults to your own persona. " +
+                            "Use 'common' ONLY when the user explicitly wants the memory shared between JARVIS and MAYA."
+                    )
                 ),
                 required = listOf("fact", "category")
             )
@@ -267,9 +272,14 @@ object GeminiToolSchema {
         declarations.put(
             fn(
                 name = "recall_memories",
-                description = "Search stored persistent memories for relevant user preferences or past context.",
+                description = "Search stored persistent memories for relevant user preferences or past context. You can only access your own persona's memories plus explicitly shared (common) ones.",
                 props = mapOf(
-                    "query" to prop("string", "Keyword to search in memory.")
+                    "query" to prop("string", "Keyword to search in memory."),
+                    "scope" to prop(
+                        "string",
+                        "Optional: 'jarvis', 'maya' or 'common'. Defaults to your own persona plus shared memories. " +
+                            "The other persona's private memories are never accessible."
+                    )
                 ),
                 required = listOf("query")
             )

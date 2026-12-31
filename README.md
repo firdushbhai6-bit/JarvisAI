@@ -4,6 +4,26 @@ Complete Kotlin + Jetpack Compose Android project powered by Google Gemini API w
 
 ---
 
+## 0. JARVIS + MAYA Dual Persona (Stage 1)
+
+One app, one Gemini key/model, one shared tool engine (`JarvisActionEngine`) — two independent identities:
+
+- **JARVIS** — completely unchanged: same system prompt, saved voice, speech rate/pitch, and the original `applyTtsSettings()` TTS path.
+- **MAYA** — a separate warm, caring, intelligent female persona speaking natural Hindi/English/Hinglish (Devanagari or Roman as you write/speak). She has her **own system prompt** (Settings → MAYA Voice & Identity → custom prompt; blank = default persona), **own chat history**, **own memories**, identity name, speech rate/pitch, and her **own installed female TTS voice** (English + Hindi, auditioned and picked by you in Settings — Android exposes no reliable gender label, so nothing is guessed and pitch is never used to fake a female voice).
+
+**Switching** (works by voice, text, or the HUD chips):
+- "माया", "माया, मेरी बात सुनो", "Maya, listen to me"
+- "जार्विस को भेजो", "Switch to Maya", "माया से जार्विस पर आओ", "Back to Jarvis"
+- Anchored patterns only — merely mentioning a name mid-sentence never switches. Tap-switching is silent; voice-switching plays a short greeting.
+
+**Memories are persona-private.** JARVIS cannot read MAYA's private memories and vice versa. Only memories explicitly marked **Shared (COMMON)** are visible to both (Memory tab → "Shared (COMMON)", or ask the assistant to save to common memory explicitly).
+
+**Database (Room v2):** existing v1 data migrates non-destructively (`MIGRATION_1_2`) — all old chats/memories become JARVIS's. MAYA starts empty. The old destructive-upgrade fallback was removed; a downgrade without a migration path now fails loudly instead of erasing data — **back up the `jarvis_ai_db` database file before downgrading app versions.**
+
+> **MAYA voice note:** If no suitable installed female voice exists on your phone yet, install an English/Hindi voice pack (Android Settings → Accessibility → Text-to-speech output), then pick + audition it in Settings → MAYA Voice. Until then MAYA replies in text with a visible warning — she never silently borrows JARVIS's voice. A natural neural voice provider (Google Cloud TTS / Gemini TTS / Sarvam / Azure) is planned as an optional Phase 2 after on-device audition; it is **not** activated in Stage 1 and no paid service or extra API key is used.
+
+---
+
 ## 1. Android-Only APK Build Workflow (No PC Required)
 
 Since you only have an Android smartphone, the easiest and most reliable way to compile both `JarvisAI-debug.apk` and `JarvisAI-release.apk` is **GitHub Actions** (already configured in `.github/workflows/build-apk.yml`):

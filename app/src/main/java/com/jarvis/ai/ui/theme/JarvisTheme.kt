@@ -16,6 +16,15 @@ val JarvisGreen = Color(0xFF00E676)
 val JarvisText = Color(0xFFE6F4FA)
 val JarvisMuted = Color(0xFF7FA3B8)
 
+// MAYA identity palette (warm rose/violet) — Stage 1 minimum accent theming;
+// full dashboard theming lands in the visual stage.
+val MayaRose = Color(0xFFFF6EC7)
+val MayaRoseDim = Color(0xFFB03A8C)
+val MayaViolet = Color(0xFFBA68FF)
+val MayaBg = Color(0xFF140814)
+val MayaSurface = Color(0xFF22102A)
+val MayaCard = Color(0xFF331A3D)
+
 private val DarkHudColorScheme = darkColorScheme(
     primary = JarvisCyan,
     onPrimary = JarvisBg,
@@ -31,10 +40,28 @@ private val DarkHudColorScheme = darkColorScheme(
     onError = Color.White
 )
 
+private val MayaDarkColorScheme = darkColorScheme(
+    primary = MayaRose,
+    onPrimary = MayaBg,
+    secondary = MayaViolet,
+    onSecondary = Color.White,
+    background = MayaBg,
+    onBackground = JarvisText,
+    surface = MayaSurface,
+    onSurface = JarvisText,
+    surfaceVariant = MayaCard,
+    onSurfaceVariant = JarvisMuted,
+    error = JarvisCrimson,
+    onError = Color.White
+)
+
 @Composable
-fun JarvisTheme(content: @Composable () -> Unit) {
+fun JarvisTheme(
+    mayaActive: Boolean = false,
+    content: @Composable () -> Unit
+) {
     MaterialTheme(
-        colorScheme = DarkHudColorScheme,
+        colorScheme = if (mayaActive) MayaDarkColorScheme else DarkHudColorScheme,
         content = content
     )
 }

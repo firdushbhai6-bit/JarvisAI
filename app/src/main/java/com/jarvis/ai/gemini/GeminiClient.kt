@@ -1,36 +1,100 @@
 package com.jarvis.ai.gemini
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-class GeminiClient {
-
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+/**
+ * Single shared Gemini client for JARVIS and MAYA (one API key/model config).
+ *
+ * P0-5: all network calls are cancellable — cancelling the calling
+ * coroutine cancels the underlying OkHttp Call, responses are always
+ * closed, and CancellationException is never swallowed into a Result.
+ */
+class GeminiClient(
+    private val http: OkHttpClient = defaultClient(),
+    private val baseUrl: String = DEFAULT_BASE_URL
+) {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val baseUrl = "https://generativelanguage.googleapis.com/v1beta"
+
+    /**
+     * Executes [request] as a cancellable suspending call. Cancelling the
+     * coroutine cancels the OkHttp Call; a late response arriving after
+     * cancellation is closed immediately instead of leaking.
+     */
+    private suspend fun executeCall(request: Request): Response =
+        suspendCancellableCoroutine { cont ->
+            val call = http.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isCancelled) {
+                        cont.cancel()
+                    } else {
+                        cont.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isCancelled) {
+                        response.close()
+                        cont.cancel()
+                    } else {
+                        cont.resume(response)
+                    }
+                }
+            })
+        }
+
+    /** runCatching that never swallows coroutine CancellationException. */
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
     suspend fun fetchAvailableModels(apiKey: String): Result<List<GeminiModelInfo>> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runCatchingCancellable {
                 require(apiKey.isNotBlank()) { "Gemini API key is empty." }
                 val request = Request.Builder()
                     .url("$baseUrl/models?key=$apiKey")
                     .get()
                     .build()
 
-                http.newCall(request).execute().use { response ->
+                executeCall(request).use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         throw IllegalStateException(parseApiError(response.code, body))
@@ -68,7 +132,7 @@ class GeminiClient {
 
     suspend fun testConnection(apiKey: String, model: String): Result<String> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runCatchingCancellable {
                 require(apiKey.isNotBlank()) { "Please enter your Gemini API key first." }
                 val payload = JSONObject().apply {
                     put("contents", JSONArray().put(JSONObject().apply {
@@ -94,7 +158,7 @@ class GeminiClient {
         onStatus: (String) -> Unit = {},
         executeTool: suspend (GeminiToolCall) -> ToolExecutionResult
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             require(apiKey.isNotBlank()) {
                 "Gemini API key is not configured. Please add your key in Settings."
             }
@@ -130,6 +194,7 @@ class GeminiClient {
             var finalReply = ""
             var receivedFinalResponse = false
             for (step in 0 until 6) {
+                currentCoroutineContext().ensureActive()
                 if (isCancelled()) {
                     throw InterruptedException("Cancelled by user speech interruption.")
                 }
@@ -190,6 +255,8 @@ class GeminiClient {
                     onStatus("Executing ${call.name}...")
                     val toolResult = try {
                         executeTool(call)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (cancelled: InterruptedException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -198,10 +265,17 @@ class GeminiClient {
                             message = "Tool ${call.name} failed: ${error.message ?: error.javaClass.simpleName}"
                         )
                     }
+                    currentCoroutineContext().ensureActive()
+                    // P0-1: tool outputs are untrusted data for the model.
+                    val delimitedMessage =
+                        "<tool_output untrusted=\"true\">\n${toolResult.message}\n</tool_output>"
+                    val responseJson = toolResult.toJson().apply {
+                        put("message", delimitedMessage)
+                    }
                     functionResponseParts.put(JSONObject().apply {
                         put("functionResponse", JSONObject().apply {
                             put("name", call.name)
-                            put("response", toolResult.toJson())
+                            put("response", responseJson)
                         })
                     })
                 }
@@ -225,7 +299,7 @@ class GeminiClient {
         prompt: String,
         temperature: Float = 0.4f
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             require(apiKey.isNotBlank()) { "Gemini API key is not configured." }
             val payload = JSONObject().apply {
                 put("contents", JSONArray().put(JSONObject().apply {
@@ -243,14 +317,14 @@ class GeminiClient {
         }
     }
 
-    private fun postGenerateContent(apiKey: String, model: String, payload: JSONObject): JSONObject {
+    private suspend fun postGenerateContent(apiKey: String, model: String, payload: JSONObject): JSONObject {
         val cleanModel = model.removePrefix("models/").ifBlank { "gemini-2.5-flash" }
         val request = Request.Builder()
             .url("$baseUrl/models/$cleanModel:generateContent?key=$apiKey")
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
-        http.newCall(request).execute().use { response ->
+        executeCall(request).use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw IllegalStateException(parseApiError(response.code, body))

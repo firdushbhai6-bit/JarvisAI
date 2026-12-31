@@ -37,6 +37,35 @@ class JarvisCoreTest {
     }
 
     @Test
+    fun `maya wake addressing and emergency stop are additive`() {
+        // MAYA addressing passes the wake gate; random speech still does not.
+        assertTrue(JarvisVoiceEngine.containsWakeWord("माया, मेरी बात सुनो"))
+        assertTrue(JarvisVoiceEngine.containsWakeWord("Hey Maya open YouTube"))
+        assertFalse(JarvisVoiceEngine.containsWakeWord("random background conversation"))
+        // JARVIS wake behaviour is unchanged.
+        assertTrue(JarvisVoiceEngine.isWakeWordOnly("Hey Jarvis"))
+        assertEquals("open YouTube", JarvisVoiceEngine.stripWakeWord("Hey Jarvis open YouTube"))
+        // MAYA address stripping (only applied while MAYA is active).
+        assertEquals("मेरी बात सुनो", JarvisVoiceEngine.stripMayaAddress("माया, मेरी बात सुनो"))
+        assertEquals("listen to me", JarvisVoiceEngine.stripMayaAddress("Hey Maya listen to me"))
+        // Emergency stop covers both personas; JARVIS phrases unchanged.
+        assertTrue(JarvisVoiceEngine.isEmergencyStopPhrase("Jarvis stop"))
+        assertTrue(JarvisVoiceEngine.isEmergencyStopPhrase("माया रुक जाओ"))
+        assertTrue(JarvisVoiceEngine.isEmergencyStopPhrase("maya stop"))
+        assertFalse(JarvisVoiceEngine.isEmergencyStopPhrase("open YouTube"))
+    }
+
+    @Test
+    fun `tool schema memory tools expose persona scope`() {
+        val decls = GeminiToolSchema.buildFunctionDeclarations()
+        val byName = (0 until decls.length()).associate {
+            decls.getJSONObject(it).getString("name") to decls.getJSONObject(it)
+        }
+        assertTrue(byName.getValue("save_memory").getJSONObject("parameters").getJSONObject("properties").has("scope"))
+        assertTrue(byName.getValue("recall_memories").getJSONObject("parameters").getJSONObject("properties").has("scope"))
+    }
+
+    @Test
     fun `contact alias normalization handles Hindi and English family terms`() {
         assertEquals("papa", ContactsCaller.normalizeSpokenContact("my father"))
         assertEquals("papa", ContactsCaller.normalizeSpokenContact("Papa"))

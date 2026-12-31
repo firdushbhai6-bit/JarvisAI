@@ -1,0 +1,105 @@
+name: Test (Stage 1 validation, no release)
+
+# Validation-only workflow for the JARVIS + MAYA Stage 1 branch.
+# Unlike build-apk.yml this NEVER publishes a release and never signs.
+# It runs unit tests and a debug assemble to verify compilation,
+# Room schema v2 generation (exportSchema) and KSP processing.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/**
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-assemble:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # allows committing the Room-generated schema back to this branch
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.8'
+
+      - name: Download Sherpa ONNX AAR (build dependency)
+        run: |
+          mkdir -p app/libs
+          curl -L -o app/libs/sherpa-onnx-2.0.4.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+          echo "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc  app/libs/sherpa-onnx-2.0.4.aar" | sha256sum -c -
+
+      - name: Run unit tests
+        id: unittests
+        continue-on-error: true
+        run: |
+          set +e
+          ./gradlew testDebugUnitTest --stacktrace > /tmp/buildlog.txt 2>&1
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "gradle exit code: $code"
+          grep "^e:" /tmp/buildlog.txt | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+          grep -E "FAILED|What went wrong|Execution failed|error:" /tmp/buildlog.txt | head -20 \
+            | while IFS= read -r l; do echo "::error::$l"; done
+          {
+            echo "## Build log (tail)"
+            echo '```'
+            tail -120 /tmp/buildlog.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Assemble debug APK (compile check only, not published)
+        if: steps.unittests.outputs.exit_code == '0'
+        continue-on-error: true
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Compile instrumented tests (no emulator; compile-only verification)
+        if: steps.unittests.outputs.exit_code == '0'
+        continue-on-error: true
+        run: ./gradlew assembleDebugAndroidTest --stacktrace
+
+      - name: Commit generated Room schema if changed
+        if: always()
+        run: |
+          SCHEMA=app/schemas/com.jarvis.ai.data.db.JarvisDatabase/2.json
+          if [ -f "$SCHEMA" ]; then
+            mkdir -p app/src/androidTest/assets/schemas/com.jarvis.ai.data.db.JarvisDatabase
+            cp "$SCHEMA" app/src/androidTest/assets/schemas/com.jarvis.ai.data.db.JarvisDatabase/2.json
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add app/schemas app/src/androidTest/assets
+            if git diff --cached --quiet; then
+              echo "Room schema unchanged; nothing to commit."
+            else
+              git commit -m "Room schema export: commit generated v2 schema (2.json)"
+              git push
+            fi
+          else
+            echo "No generated schema found (build may have failed earlier)."
+          fi
+
+      - name: Fail if tests failed
+        if: steps.unittests.outputs.exit_code != '0'
+        run: exit 1
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: ignore

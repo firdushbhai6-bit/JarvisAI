@@ -315,6 +315,12 @@ class JarvisFloatingService : Service() {
                 updateNotification(status)
             }
         }
+        // Floating bubble accent follows the active persona (cyan JARVIS / rose MAYA).
+        serviceScope.launch {
+            app.personaManager.activePersona.collect { persona ->
+                bubbleLabel?.setPersonaAccent(persona == com.jarvis.ai.persona.PersonaId.MAYA)
+            }
+        }
     }
 
     private fun updateNotification(status: String) {
@@ -341,8 +347,9 @@ class JarvisFloatingService : Service() {
         )
         val micActionTitle = if (app.voiceEngine.isBackgroundLoopActive.value) "Pause Mic" else "Resume Mic"
 
+        val personaName = app.personaManager.current.displayName
         return NotificationCompat.Builder(this, JarvisApplication.CHANNEL_FLOATING_HUD)
-            .setContentTitle("JARVIS AI • Background Voice Active")
+            .setContentTitle("$personaName • Background Voice Active")
             .setContentText(status)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
@@ -382,6 +389,14 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
     private val bounds = RectF()
     private var active = false
 
+    // Persona accent: JARVIS = original cyan (unchanged); MAYA = rose/violet.
+    private var mayaMode = false
+    private var accentMain = Color.rgb(0, 229, 255)
+    private var accentRing = Color.rgb(0, 190, 255)
+    private var accentGlowEnd = Color.rgb(0, 145, 255)
+    private var accentHalo = Color.argb(75, 0, 229, 255)
+    private var accentHaloMid = Color.argb(35, 0, 100, 255)
+
     fun setActive(value: Boolean) {
         if (active != value) {
             active = value
@@ -389,8 +404,112 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
         }
     }
 
+    fun setPersonaAccent(maya: Boolean) {
+        val main = if (maya) Color.rgb(255, 110, 199) else Color.rgb(0, 229, 255)
+        if (accentMain == main && mayaMode == maya) return
+        mayaMode = maya
+        if (maya) {
+            accentMain = Color.rgb(255, 110, 199)
+            accentRing = Color.rgb(255, 64, 160)
+            accentGlowEnd = Color.rgb(186, 104, 255)
+            accentHalo = Color.argb(75, 255, 110, 199)
+            accentHaloMid = Color.argb(35, 160, 80, 255)
+        } else {
+            accentMain = Color.rgb(0, 229, 255)
+            accentRing = Color.rgb(0, 190, 255)
+            accentGlowEnd = Color.rgb(0, 145, 255)
+            accentHalo = Color.argb(75, 0, 229, 255)
+            accentHaloMid = Color.argb(35, 0, 100, 255)
+        }
+        invalidate()
+    }
+
+    /**
+     * MAYA floating-bubble identity: soft rose/violet orb with petal arcs and
+     * tilted orbital rings — deliberately different geometry from JARVIS's
+     * reactor bubble (which remains the default drawing path above).
+     */
+    private fun drawMayaBubble(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val cx = w / 2f
+        val cy = h / 2f
+        val r = minOf(w, h) * 0.46f
+        val time = android.os.SystemClock.uptimeMillis()
+        val rose = Color.rgb(255, 110, 199)
+        val violet = Color.rgb(186, 104, 255)
+        val activeBoost = if (active) 1.12f else 1.0f
+
+        // Halo
+        canvas.drawCircle(cx, cy, r * activeBoost, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, cy, r,
+                intArrayOf(accentHalo, accentHaloMid, Color.TRANSPARENT),
+                null, Shader.TileMode.CLAMP
+            )
+        })
+
+        // Dark shell
+        paint.shader = null
+        paint.style = Paint.Style.FILL
+        paint.color = Color.rgb(24, 8, 28)
+        canvas.drawCircle(cx, cy, r * 0.88f, paint)
+
+        // Petal arcs (slow rotation)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = r * 0.09f
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = rose
+        val petalRot = (time % 16000L) * 0.0225f
+        for (i in 0 until 6) {
+            val rect = android.graphics.RectF(
+                cx - r * 0.80f, cy - r * 0.80f, cx + r * 0.80f, cy + r * 0.80f
+            )
+            canvas.drawArc(rect, petalRot + i * 60f + 10f, 38f, false, paint)
+        }
+
+        // Tilted orbital rings
+        val ringPaint = Paint(paint)
+        ringPaint.style = Paint.Style.STROKE
+        ringPaint.strokeWidth = r * 0.045f
+        val tilts = floatArrayOf(-32f, 28f, 82f)
+        for (idx in tilts.indices) {
+            ringPaint.color = if (idx % 2 == 0) rose else violet
+            canvas.save()
+            canvas.rotate(tilts[idx] + (time % 20000L) * 0.018f * (if (idx == 1) -1f else 1f), cx, cy)
+            val rect = android.graphics.RectF(
+                cx - r * 0.92f, cy - r * 0.34f, cx + r * 0.92f, cy + r * 0.34f
+            )
+            canvas.drawOval(rect, ringPaint)
+            canvas.restore()
+        }
+
+        // Central orb
+        paint.style = Paint.Style.FILL
+        paint.shader = RadialGradient(
+            cx - r * 0.12f, cy - r * 0.12f, r * 0.44f,
+            intArrayOf(
+                Color.WHITE,
+                rose,
+                violet,
+                Color.rgb(40, 6, 42)
+            ),
+            null, Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, r * 0.30f * activeBoost, paint)
+        paint.shader = null
+        paint.color = Color.WHITE
+        canvas.drawCircle(cx, cy, r * 0.06f, paint)
+
+        postInvalidateDelayed(33L)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (mayaMode) {
+            drawMayaBubble(canvas)
+            return
+        }
 
         val w = width.toFloat()
         val h = height.toFloat()
@@ -403,8 +522,8 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
             shader = RadialGradient(
                 cx, cy, r,
                 intArrayOf(
-                    Color.argb(75, 0, 229, 255),
-                    Color.argb(35, 0, 100, 255),
+                    accentHalo,
+                    accentHaloMid,
                     Color.TRANSPARENT
                 ),
                 null,
@@ -422,7 +541,7 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = r * 0.075f
         paint.color = if (active) Color.rgb(255, 179, 0)
-                      else Color.rgb(0, 229, 255)
+                      else accentMain
         paint.setShadowLayer(r * 0.16f, 0f, 0f, paint.color)
         canvas.drawCircle(cx, cy, r * 0.82f, paint)
         paint.clearShadowLayer()
@@ -435,7 +554,7 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
                    cx + r * 0.69f, cy + r * 0.69f)
         paint.strokeWidth = r * 0.09f
         paint.strokeCap = Paint.Cap.SQUARE
-        paint.color = Color.rgb(0, 190, 255)
+        paint.color = accentRing
 
         for (i in 0 until 8) {
             canvas.drawArc(bounds, i * 45f + 5f, 27f, false, paint)
@@ -452,7 +571,7 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
         canvas.save()
         canvas.rotate((time % 7000L) * -0.052f, cx, cy)
         paint.strokeWidth = r * 0.055f
-        paint.color = Color.rgb(0, 235, 255)
+        paint.color = accentMain
         for (i in 0 until 12) {
             val angle = Math.toRadians((i * 30).toDouble())
             val inner = r * 0.55f
@@ -473,8 +592,8 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
             cx - r * 0.12f, cy - r * 0.12f, r * 0.48f,
             intArrayOf(
                 Color.WHITE,
-                Color.rgb(90, 235, 255),
-                Color.rgb(0, 145, 255),
+                accentMain,
+                accentGlowEnd,
                 Color.rgb(0, 45, 115)
             ),
             null,

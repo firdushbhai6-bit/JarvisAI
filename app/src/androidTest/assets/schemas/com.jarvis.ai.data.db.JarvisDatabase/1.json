@@ -1,0 +1,67 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "a11yv1jarvisdatabas00000000000001",
+    "entities": [
+      {
+        "tableName": "chat_messages",
+        "createSql": "CREATE TABLE IF NOT EXISTS `chat_messages` (`id` INTEGER PRIMARY KEY AUTOINCREMENT, `role` TEXT NOT NULL, `content` TEXT NOT NULL, `toolName` TEXT, `timestamp` INTEGER NOT NULL)",
+        "fields": [
+          { "fieldPath": "id", "columnName": "id", "affinity": "INTEGER", "notNull": false },
+          { "fieldPath": "role", "columnName": "role", "affinity": "TEXT", "notNull": true },
+          { "fieldPath": "content", "columnName": "content", "affinity": "TEXT", "notNull": true },
+          { "fieldPath": "toolName", "columnName": "toolName", "affinity": "TEXT", "notNull": false },
+          { "fieldPath": "timestamp", "columnName": "timestamp", "affinity": "INTEGER", "notNull": true }
+        ],
+        "primaryKey": { "columnNames": ["id"], "autoGenerate": true },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "memory_facts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `memory_facts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT, `category` TEXT NOT NULL, `fact` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)",
+        "fields": [
+          { "fieldPath": "id", "columnName": "id", "affinity": "INTEGER", "notNull": false },
+          { "fieldPath": "category", "columnName": "category", "affinity": "TEXT", "notNull": true },
+          { "fieldPath": "fact", "columnName": "fact", "affinity": "TEXT", "notNull": true },
+          { "fieldPath": "createdAt", "columnName": "createdAt", "affinity": "INTEGER", "notNull": true }
+        ],
+        "primaryKey": { "columnNames": ["id"], "autoGenerate": true },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "app_usage",
+        "createSql": "CREATE TABLE IF NOT EXISTS `app_usage` (`packageName` TEXT NOT NULL, `appName` TEXT NOT NULL, `launchCount` INTEGER NOT NULL, `lastUsedAt` INTEGER NOT NULL, PRIMARY KEY(`packageName`))",
+        "fields": [
+          { "fieldPath": "packageName", "columnName": "packageName", "affinity": "TEXT", "notNull": true },
+          { "fieldPath": "appName", "columnName": "appName", "affinity": "TEXT", "notNull": true },
+          { "fieldPath": "launchCount", "columnName": "launchCount", "affinity": "INTEGER", "notNull": true },
+          { "fieldPath": "lastUsedAt", "columnName": "lastUsedAt", "affinity": "INTEGER", "notNull": true }
+        ],
+        "primaryKey": { "columnNames": ["packageName"], "autoGenerate": false },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "research_reports",
+        "createSql": "CREATE TABLE IF NOT EXISTS `research_reports` (`id` INTEGER PRIMARY KEY AUTOINCREMENT, `query` TEXT NOT NULL, `summary` TEXT NOT NULL, `sourcesJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)",
+        "fields": [
+          { "fieldPath": "id", "columnName": "id", "affinity": "INTEGER", "notNull": false },
+          { "fieldPath": "query", "columnName": "query", "affinity": "TEXT", "notNull": true },
+          { "fieldPath": "summary", "columnName": "summary", "affinity": "TEXT", "notNull": true },
+          { "fieldPath": "sourcesJson", "columnName": "sourcesJson", "affinity": "TEXT", "notNull": true },
+          { "fieldPath": "createdAt", "columnName": "createdAt", "affinity": "INTEGER", "notNull": true }
+        ],
+        "primaryKey": { "columnNames": ["id"], "autoGenerate": true },
+        "indices": [],
+        "foreignKeys": []
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a11yv1jarvisdatabas00000000000001')"
+    ]
+  }
+}

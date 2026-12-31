@@ -15,6 +15,9 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
 import com.jarvis.ai.data.security.SecureConfigStore
+import com.jarvis.ai.persona.MayaVoiceCandidate
+import com.jarvis.ai.persona.MayaVoiceSelector
+import com.jarvis.ai.persona.PersonaId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +34,13 @@ data class VoiceInfoItem(
 class JarvisVoiceEngine(
     private val context: Context,
     private val configStore: SecureConfigStore,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    /**
+     * Active persona provider. JARVIS behaviour is the default and is
+     * byte-for-byte the original path; MAYA only alters which voice is
+     * selected when she speaks (see speakAsPersona).
+     */
+    private val personaProvider: () -> PersonaId = { PersonaId.JARVIS }
 ) : TextToSpeech.OnInitListener {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -56,6 +65,17 @@ class JarvisVoiceEngine(
 
     private val _availableVoices = MutableStateFlow<List<VoiceInfoItem>>(emptyList())
     val availableVoices: StateFlow<List<VoiceInfoItem>> = _availableVoices.asStateFlow()
+
+    /** All installed en/hi voices for the MAYA picker (including network voices, flagged as such). */
+    private val _mayaVoices = MutableStateFlow<List<MayaVoiceCandidate>>(emptyList())
+    val mayaVoices: StateFlow<List<MayaVoiceCandidate>> = _mayaVoices.asStateFlow()
+
+    /** Visible warning when MAYA has no usable installed voice; never silently falls back to JARVIS. */
+    private val _mayaVoiceWarning = MutableStateFlow<String?>(null)
+    val mayaVoiceWarning: StateFlow<String?> = _mayaVoiceWarning.asStateFlow()
+
+    /** Invoked (main thread) when a MAYA reply could not be voiced. */
+    var onMayaVoiceUnavailable: ((String) -> Unit)? = null
 
     private var currentUtteranceId: String? = null
     private var lastCommandText: String = ""
@@ -118,6 +138,7 @@ class JarvisVoiceEngine(
             ttsReady = true
             applyTtsSettings()
             loadAvailableVoices()
+            loadMayaVoices()
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     if (utteranceId != currentUtteranceId) return
@@ -179,6 +200,140 @@ class JarvisVoiceEngine(
             .sortedByDescending { it.quality }
             .map { VoiceInfoItem(it.name, it.locale.toLanguageTag(), it.quality) }
             .distinctBy { it.name }
+    }
+
+    /** Refreshes the MAYA voice catalogue (e.g. after installing a voice pack). */
+    fun refreshMayaVoices() {
+        loadMayaVoices()
+    }
+
+    private fun loadMayaVoices() {
+        val voices = tts?.voices ?: return
+        _mayaVoices.value = voices
+            .filter { it.locale.language == "en" || it.locale.language == "hi" }
+            .map { voice ->
+                MayaVoiceCandidate(
+                    name = voice.name,
+                    languageTag = voice.locale.toLanguageTag(),
+                    requiresNetwork = voice.isNetworkConnectionRequired,
+                    isNetworkConnectionRequired = voice.isNetworkConnectionRequired,
+                    qualityRank = voice.quality,
+                    latencyRank = voice.latency,
+                    nameHint = MayaVoiceSelector.nameGenderHint(voice.name)
+                )
+            }
+            .distinctBy { it.name }
+            .sortedWith(
+                compareByDescending<MayaVoiceCandidate> { it.qualityRank }
+                    .thenBy { it.latencyRank }
+                    .thenBy { it.name }
+            )
+    }
+
+    /**
+     * MAYA-only TTS setup (additive; JARVIS keeps applyTtsSettings()).
+     * Selects MAYA's own saved voice for [language] ("en"/"hi") at her own
+     * rate/pitch. Pitch is never used to imply femaleness — MAYA's identity
+     * comes from the installed female voice the user auditioned and picked.
+     * Returns false (and does NOT touch JARVIS settings) when no usable
+     * MAYA voice is installed for the language.
+     */
+    fun applyMayaTtsSettings(language: String): Boolean {
+        val engine = tts ?: return false
+        if (!ttsReady) return false
+        val installed = _mayaVoices.value
+        val saved = if (language == "hi") {
+            configStore.mayaSelectedVoiceNameHi
+        } else {
+            configStore.mayaSelectedVoiceNameEn
+        }
+        val resolved = MayaVoiceSelector.resolveVoice(installed, language, saved.ifBlank { null })
+        if (resolved == null) {
+            val warning = "MAYA voice unavailable: no installed ${language.uppercase()} female voice was found. " +
+                "Open Settings → MAYA Voice, install an English/Hindi voice pack, then pick and audition one. " +
+                "MAYA will reply in text until a voice is available."
+            _mayaVoiceWarning.value = warning
+            return false
+        }
+        // Resolve the exact Android Voice BEFORE mutating any engine setting.
+        // If it has vanished since the catalogue was loaded, report MAYA voice
+        // as unavailable instead of speaking with whatever (possibly JARVIS's)
+        // voice the engine currently holds. There is no silent fallback.
+        val match = engine.voices?.firstOrNull { it.name == resolved.name }
+        if (match == null) {
+            val warning = "MAYA voice unavailable: the selected voice (${resolved.name}) is no longer installed. " +
+                "Open Settings → MAYA Voice and pick another voice. MAYA will reply in text until a voice is available."
+            _mayaVoiceWarning.value = warning
+            return false
+        }
+        _mayaVoiceWarning.value = null
+        engine.language = if (language == "hi") Locale("hi", "IN") else Locale("en", "IN")
+        engine.setSpeechRate(configStore.mayaSpeechSpeed)
+        engine.setPitch(configStore.mayaSpeechPitch)
+        engine.voice = match
+        return true
+    }
+
+    /**
+     * Speaks [text] in the voice of [persona].
+     * JARVIS → the original speak()/applyTtsSettings() path, untouched.
+     * MAYA → her own voice settings; if unavailable, NO audio is produced
+     * (never JARVIS's male voice) and onMayaVoiceUnavailable fires so the
+     * UI can show a visible warning while the reply remains on screen.
+     */
+    fun speakAsPersona(text: String, persona: PersonaId) {
+        when (persona) {
+            PersonaId.JARVIS -> speak(text)
+            PersonaId.MAYA -> speakMaya(text)
+        }
+    }
+
+    private fun speakMaya(text: String) {
+        val clean = text.replace(Regex("[*#`_]"), "").trim()
+        if (clean.isBlank()) {
+            if (shouldContinueListening()) scheduleRestart(200L)
+            return
+        }
+        mainHandler.post {
+            mainHandler.removeCallbacks(restartRunnable)
+            stopListening()
+            if (!ttsReady) {
+                if (shouldContinueListening()) scheduleRestart(300L)
+                return@post
+            }
+            val language = MayaVoiceSelector.replyLanguage(clean)
+            if (!applyMayaTtsSettings(language)) {
+                val warning = _mayaVoiceWarning.value ?: "MAYA voice unavailable."
+                onMayaVoiceUnavailable?.invoke(warning)
+                if (shouldContinueListening()) scheduleRestart(300L)
+                return@post
+            }
+            val uttId = UUID.randomUUID().toString()
+            currentUtteranceId = uttId
+            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, uttId)
+        }
+    }
+
+    /**
+     * Auditions one specific MAYA voice in Settings. Speaks [sample] using
+     * exactly [voiceName] at MAYA's rate/pitch without changing JARVIS's
+     * saved voice (the next JARVIS speak re-applies applyTtsSettings()).
+     */
+    fun speakMayaPreview(voiceName: String, sample: String) {
+        val engine = tts ?: return
+        if (!ttsReady) return
+        val match = engine.voices?.firstOrNull { it.name == voiceName } ?: return
+        mainHandler.post {
+            mainHandler.removeCallbacks(restartRunnable)
+            stopListening()
+            engine.voice = match
+            engine.language = match.locale
+            engine.setSpeechRate(configStore.mayaSpeechSpeed)
+            engine.setPitch(configStore.mayaSpeechPitch)
+            val uttId = UUID.randomUUID().toString()
+            currentUtteranceId = uttId
+            engine.speak(sample, TextToSpeech.QUEUE_FLUSH, null, uttId)
+        }
     }
 
     fun speak(text: String) {
@@ -421,8 +576,19 @@ class JarvisVoiceEngine(
         }
 
         activeConversationUntilMs = now + CONVERSATION_WINDOW_MS
-        val cleaned = stripWakeWord(spoken)
-        if (configStore.wakeWordEnabled && isWakeWordOnly(spoken)) {
+        var cleaned = stripWakeWord(spoken)
+        // When MAYA is already active, a leading "माया/maya" is just her
+        // address token — strip it like JARVIS's wake word. When JARVIS is
+        // active the token is KEPT so JarvisBrain's switch parser can see
+        // the anchored switch command ("माया, मेरी बात सुनो").
+        if (runCatching { personaProvider() }.getOrDefault(PersonaId.JARVIS) == PersonaId.MAYA) {
+            cleaned = stripMayaAddress(cleaned)
+        }
+        val jarvisWakeOnly = configStore.wakeWordEnabled && isWakeWordOnly(spoken)
+        if (jarvisWakeOnly &&
+            runCatching { personaProvider() }.getOrDefault(PersonaId.JARVIS) != PersonaId.MAYA
+        ) {
+            // Original JARVIS wake greeting path — unchanged.
             speak("Yes sir, I am listening.")
             return
         }
@@ -454,12 +620,35 @@ class JarvisVoiceEngine(
             return lower == "jarvis stop" ||
                 lower == "hey jarvis stop" ||
                 lower == "stop jarvis" ||
-                lower == "jarvis ruk jao"
+                lower == "jarvis ruk jao" ||
+                lower == "maya stop" ||
+                lower == "hey maya stop" ||
+                lower == "stop maya" ||
+                lower == "maya ruk jao" ||
+                lower == "माया रुक जाओ" ||
+                lower == "माया रुको"
         }
 
         fun containsWakeWord(text: String): Boolean {
             val lower = text.lowercase(Locale.ROOT)
-            return Regex("\\b(hey\\s+jarvis|ok\\s+jarvis|hi\\s+jarvis|jarvis)\\b").containsMatchIn(lower)
+            if (Regex("\\b(hey\\s+jarvis|ok\\s+jarvis|hi\\s+jarvis|jarvis)\\b").containsMatchIn(lower)) {
+                return true
+            }
+            // Additive MAYA addressing: lets "माया, सुनो" pass the background
+            // standby gate so the anchored switch parser can handle it.
+            val tokens = lower
+                .replace(Regex("[^\\p{L}\\p{M}\\p{N} ]"), " ")
+                .split(Regex("\\s+"))
+            return tokens.any { it == "maya" || it == "माया" }
+        }
+
+        /** Strips a leading MAYA address ("माया, ...", "hey maya ...") — used only while MAYA is active. */
+        fun stripMayaAddress(text: String): String {
+            return text.replace(
+                Regex("^(hey|ok|hi|अरे)\\s+(maya|माया)[,:\\s]*", RegexOption.IGNORE_CASE), ""
+            ).replace(
+                Regex("^(maya|माया)[,:\\s]*", RegexOption.IGNORE_CASE), ""
+            ).trim()
         }
 
         fun isWakeWordOnly(text: String): Boolean {
