@@ -627,7 +627,7 @@ class JarvisVoiceEngine(
             // Additive MAYA addressing: lets "माया, सुनो" pass the background
             // standby gate so the anchored switch parser can handle it.
             val tokens = lower
-                .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+                .replace(Regex("[^\\p{L}\\p{M}\\p{N} ]"), " ")
                 .split(Regex("\\s+"))
             return tokens.any { it == "maya" || it == "माया" }
         }

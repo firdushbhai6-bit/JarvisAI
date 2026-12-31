@@ -63,7 +63,8 @@ object PersonaSwitchParser {
 
     /** Word-ish tokens (Latin words or Devanagari words). */
     private fun tokensOf(normalized: String): List<String> {
-        val cleaned = normalized.replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+        // Keep Unicode marks too: Devanagari vowel signs (e.g. ा in माया) are \p{M}, not \p{L}.
+        val cleaned = normalized.replace(Regex("[^\\p{L}\\p{M}\\p{N} ]"), " ")
         return cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
     }
 

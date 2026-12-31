@@ -258,7 +258,12 @@ object GeminiToolSchema {
                 description = "Save a useful user preference, contact alias, or personal fact to persistent memory. Never store passwords or API keys.",
                 props = mapOf(
                     "fact" to prop("string", "Fact or preference to remember."),
-                    "category" to prop("string", "One of: preference, context, contact_alias, general")
+                    "category" to prop("string", "One of: preference, context, contact_alias, general"),
+                    "scope" to prop(
+                        "string",
+                        "Optional memory scope: 'jarvis', 'maya' or 'common'. Defaults to your own persona. " +
+                            "Use 'common' ONLY when the user explicitly wants the memory shared between JARVIS and MAYA."
+                    )
                 ),
                 required = listOf("fact", "category")
             )
