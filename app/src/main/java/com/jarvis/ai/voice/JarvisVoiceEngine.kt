@@ -329,14 +329,14 @@ class JarvisVoiceEngine(
     }
 
     fun startListening() {
-        if (identityVerificationInProgress || identityEnrollmentInProgress) return
+        if (identityVerificationInProgress || identityEnrollmentInProgress || awaitingBrainTurn) return
         if (!hasMicPermission()) {
             _isBackgroundLoopActive.value = false
             onVoiceError?.invoke("Microphone permission is required for voice commands.")
             return
         }
         mainHandler.post {
-            if (identityVerificationInProgress || identityEnrollmentInProgress) return@post
+            if (identityVerificationInProgress || identityEnrollmentInProgress || awaitingBrainTurn) return@post
             mainHandler.removeCallbacks(restartRunnable)
             if (_isSpeaking.value) {
                 stopSpeaking()
