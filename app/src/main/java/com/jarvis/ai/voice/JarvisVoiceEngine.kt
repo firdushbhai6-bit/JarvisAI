@@ -255,12 +255,22 @@ class JarvisVoiceEngine(
             _mayaVoiceWarning.value = warning
             return false
         }
+        // Resolve the exact Android Voice BEFORE mutating any engine setting.
+        // If it has vanished since the catalogue was loaded, report MAYA voice
+        // as unavailable instead of speaking with whatever (possibly JARVIS's)
+        // voice the engine currently holds. There is no silent fallback.
+        val match = engine.voices?.firstOrNull { it.name == resolved.name }
+        if (match == null) {
+            val warning = "MAYA voice unavailable: the selected voice (${resolved.name}) is no longer installed. " +
+                "Open Settings → MAYA Voice and pick another voice. MAYA will reply in text until a voice is available."
+            _mayaVoiceWarning.value = warning
+            return false
+        }
         _mayaVoiceWarning.value = null
         engine.language = if (language == "hi") Locale("hi", "IN") else Locale("en", "IN")
         engine.setSpeechRate(configStore.mayaSpeechSpeed)
         engine.setPitch(configStore.mayaSpeechPitch)
-        val match = engine.voices?.firstOrNull { it.name == resolved.name }
-        if (match != null) engine.voice = match
+        engine.voice = match
         return true
     }
 

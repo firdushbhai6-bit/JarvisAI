@@ -63,6 +63,11 @@ jobs:
         continue-on-error: true
         run: ./gradlew assembleDebug --stacktrace
 
+      - name: Compile instrumented tests (no emulator; compile-only verification)
+        if: steps.unittests.outputs.exit_code == '0'
+        continue-on-error: true
+        run: ./gradlew assembleDebugAndroidTest --stacktrace
+
       - name: Fail if tests failed
         if: steps.unittests.outputs.exit_code != '0'
         run: exit 1

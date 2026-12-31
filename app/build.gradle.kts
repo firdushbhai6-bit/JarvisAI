@@ -133,6 +133,13 @@ dependencies {
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
     testImplementation("androidx.room:room-testing:2.6.1")
+    // Real SQLite on the JVM for migration/isolation unit tests (test-only).
+    testImplementation("org.xerial:sqlite-jdbc:3.45.3.0")
+
+    // Instrumented migration test (MigrationTestHelper, needs an emulator/device to run)
+    androidTestImplementation("androidx.room:room-testing:2.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 
     // Debug Tools
     debugImplementation("androidx.compose.ui:ui-tooling")
