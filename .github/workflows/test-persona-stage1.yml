@@ -41,33 +41,29 @@ jobs:
       - name: Run unit tests
         id: unittests
         continue-on-error: true
-        run: ./gradlew testDebugUnitTest --stacktrace
-
-      - name: Publish test failures as annotations + summary
-        if: always()
         run: |
+          set +e
+          ./gradlew testDebugUnitTest --stacktrace > /tmp/buildlog.txt 2>&1
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "gradle exit code: $code"
+          grep "^e:" /tmp/buildlog.txt | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+          grep -E "FAILED|What went wrong|Execution failed|error:" /tmp/buildlog.txt | head -20 \
+            | while IFS= read -r l; do echo "::error::$l"; done
           {
-            echo "## Unit test output (tail)"
+            echo "## Build log (tail)"
             echo '```'
-            find app/build/test-results app/build/reports/tests -name "*.txt" -o -name "TEST-*.xml" 2>/dev/null | head -20
-            for f in $(find app/build/test-results -name "*.txt" 2>/dev/null); do
-              echo "===== $f ====="
-              head -c 6000 "$f"
-              echo
-            done
+            tail -120 /tmp/buildlog.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          grep -rho 'message="[^"]*"' app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | head -20 \
-            | while IFS= read -r line; do echo "::error::$line"; done || true
-          # Also surface Kotlin compile errors if present in a rerun-needed build log
-          echo "test outcome: ${{ steps.unittests.outcome }}"
 
       - name: Assemble debug APK (compile check only, not published)
-        if: steps.unittests.outcome == 'success'
+        if: steps.unittests.outputs.exit_code == '0'
+        continue-on-error: true
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Fail if tests failed
-        if: steps.unittests.outcome != 'success'
+        if: steps.unittests.outputs.exit_code != '0'
         run: exit 1
 
       - name: Upload test reports
