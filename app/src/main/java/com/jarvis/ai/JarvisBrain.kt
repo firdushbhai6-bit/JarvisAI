@@ -112,6 +112,7 @@ class JarvisBrain(
                 appendLine("Your name is ${configStore.assistantName}.")
                 appendLine(configStore.customSystemPrompt)
                 appendLine(intelligenceEngine.buildInstructions(text))
+                appendLine("REMINDERS AND ALARMS: When the user asks to set a reminder or alarm, first call get_current_time to obtain the device-local date, time and timezone. Resolve relative dates and times against that result, convert the intended instant to Unix epoch milliseconds, and call schedule_reminder or schedule_alarm. Never guess an ambiguous date or time; ask one concise clarification. Never schedule a time in the past. For listing or cancellation, use list_scheduled_items or cancel_scheduled_item. Report whether scheduling is exact or approximate exactly as the tool reports.")
                 appendLine(langPref)
                 appendLine("WhatsApp: use find_contact first, then send_whatsapp_message only for an explicit user request. Do not ask for an extra confirmation for each message. Never claim delivery is confirmed without evidence.")
                 if (memoryBlock.isNotBlank()) appendLine(memoryBlock)

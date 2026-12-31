@@ -9,6 +9,7 @@ import com.jarvis.ai.automation.ContactsCaller
 import com.jarvis.ai.automation.HardwareController
 import com.jarvis.ai.automation.JarvisActionEngine
 import com.jarvis.ai.automation.ResearchEngine
+import com.jarvis.ai.automation.ReminderScheduler
 import com.jarvis.ai.automation.TermuxController
 import com.jarvis.ai.data.db.JarvisDatabase
 import com.jarvis.ai.data.security.SecureConfigStore
@@ -67,7 +68,8 @@ class JarvisApplication : Application() {
             contactsCaller = contactsCaller,
             hardwareController = hardwareController,
             termuxController = termuxController,
-            researchEngine = researchEngine
+            researchEngine = researchEngine,
+            reminderScheduler = ReminderScheduler(this)
         )
         voiceEngine = JarvisVoiceEngine(this, configStore, appScope)
         brain = JarvisBrain(

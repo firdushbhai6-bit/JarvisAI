@@ -310,6 +310,53 @@ object GeminiToolSchema {
             )
         )
 
+
+        declarations.put(
+            fn(
+                name = "schedule_reminder",
+                description = "Schedule a persistent Android notification reminder. Resolve the user's requested local date and time using get_current_time first, then provide the future trigger time as Unix epoch milliseconds. Ask the user if the time is ambiguous.",
+                props = mapOf(
+                    "title" to prop("string", "Short reminder title."),
+                    "message" to prop("string", "Reminder details or notification message."),
+                    "trigger_at_epoch_ms" to prop("integer", "Future trigger time as Unix epoch milliseconds.")
+                ),
+                required = listOf("title", "message", "trigger_at_epoch_ms")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "schedule_alarm",
+                description = "Schedule a persistent Android alarm notification. Resolve the requested local date and time using get_current_time first and provide future Unix epoch milliseconds. Ask if the time is ambiguous.",
+                props = mapOf(
+                    "title" to prop("string", "Alarm label."),
+                    "message" to prop("string", "Alarm notification message."),
+                    "trigger_at_epoch_ms" to prop("integer", "Future trigger time as Unix epoch milliseconds.")
+                ),
+                required = listOf("title", "message", "trigger_at_epoch_ms")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "list_scheduled_items",
+                description = "List all pending JARVIS reminders and alarms, including their IDs and trigger timestamps.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "cancel_scheduled_item",
+                description = "Cancel a pending JARVIS reminder or alarm using the exact ID returned when it was scheduled.",
+                props = mapOf(
+                    "id" to prop("string", "Exact scheduled item ID.")
+                ),
+                required = listOf("id")
+            )
+        )
+
         return declarations
     }
 

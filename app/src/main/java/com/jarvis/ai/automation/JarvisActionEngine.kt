@@ -22,12 +22,64 @@ class JarvisActionEngine(
     private val contactsCaller: ContactsCaller,
     private val hardwareController: HardwareController,
     private val termuxController: TermuxController,
-    private val researchEngine: ResearchEngine
+    private val researchEngine: ResearchEngine,
+    private val reminderScheduler: ReminderScheduler
 ) {
 
     suspend fun execute(call: GeminiToolCall): ToolExecutionResult {
         val args = call.args
         return when (call.name) {
+            "schedule_reminder", "schedule_alarm" -> {
+                val title = args.optString("title").trim()
+                val message = args.optString("message", title).trim()
+                val triggerAt = args.optLong("trigger_at_epoch_ms", 0L)
+                val kind = if (call.name == "schedule_alarm") "alarm" else "reminder"
+                try {
+                    if (title.isBlank()) {
+                        ToolExecutionResult(false, "A title is required.")
+                    } else if (triggerAt <= System.currentTimeMillis()) {
+                        ToolExecutionResult(false, "The requested time must be in the future.")
+                    } else if (
+                        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                        androidx.core.content.ContextCompat.checkSelfPermission(
+                            context,
+                            android.Manifest.permission.POST_NOTIFICATIONS
+                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        ToolExecutionResult(
+                            false,
+                            "Notification permission is not granted. Ask the user to enable JARVIS notifications in Android settings. Reminder was not scheduled."
+                        )
+                    } else {
+                        ToolExecutionResult(
+                            true,
+                            reminderScheduler.schedule(title, message, triggerAt, kind)
+                        )
+                    }
+                } catch (e: Exception) {
+                    ToolExecutionResult(false, "Could not schedule $kind: ${e.message}")
+                }
+            }
+
+            "list_scheduled_items" -> {
+                ToolExecutionResult(true, reminderScheduler.list())
+            }
+
+            "cancel_scheduled_item" -> {
+                val id = args.optString("id").trim()
+                if (id.isBlank()) {
+                    ToolExecutionResult(false, "The scheduled item ID is required.")
+                } else {
+                    val cancelled = reminderScheduler.cancel(id)
+                    ToolExecutionResult(
+                        cancelled,
+                        if (cancelled) "Scheduled item cancelled: $id."
+                        else "No pending scheduled item found with ID $id."
+                    )
+                }
+            }
+
+
             "get_current_time" -> {
                 val now = java.time.ZonedDateTime.now()
                 val formatted = now.format(
