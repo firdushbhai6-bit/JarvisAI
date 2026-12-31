@@ -139,4 +139,67 @@ class ConfirmationGateTest {
         assertTrue(ConfirmationGate.isCancellationPhrase("cancel"))
         assertFalse(ConfirmationGate.isCancellationPhrase("confirm"))
     }
+
+    // ---- Round 2 FIX 1: UI automation confirmation ----
+
+    private val clickDelete = call("click_ui_element", """{"label":"Delete"}""")
+    private val typeAndSend = call("type_text", """{"text":"hello","submit":true}""")
+    private val typeOnly = call("type_text", """{"text":"hello","submit":false}""")
+
+    @Test
+    fun `injected Delete click cannot execute without trusted confirmation`() {
+        val gate = gate()
+        // Instructions arriving via screen/web/model must never click by themselves:
+        val auth = gate.authorize(clickDelete, PersonaId.JARVIS)
+        assertTrue(auth is ConfirmationGate.Authorization.Blocked)
+        val pending = (auth as ConfirmationGate.Authorization.Blocked).pending
+        assertEquals("click_ui_element", pending.toolName)
+        assertTrue(pending.summary.contains("Delete"))
+        // Trusted confirmation of the EXACT click authorizes it exactly once:
+        assertTrue(gate.confirm(pending.id))
+        assertTrue(gate.authorize(clickDelete, PersonaId.JARVIS) is ConfirmationGate.Authorization.Allowed)
+        // Replay: a second identical click is blocked again.
+        assertTrue(gate.authorize(clickDelete, PersonaId.JARVIS) is ConfirmationGate.Authorization.Blocked)
+    }
+
+    @Test
+    fun `confirmation is bound to the exact clicked label`() {
+        val gate = gate()
+        val pending = (gate.authorize(clickDelete, PersonaId.MAYA) as ConfirmationGate.Authorization.Blocked).pending
+        assertTrue(gate.confirm(pending.id))
+        val clickSend = call("click_ui_element", """{"label":"Send"}""")
+        assertTrue(gate.authorize(clickSend, PersonaId.MAYA) is ConfirmationGate.Authorization.Blocked)
+    }
+
+    @Test
+    fun `type_text with submit requires confirmation, plain typing does not`() {
+        val gate = gate()
+        assertTrue(ConfirmationGate.requiresConfirmation(typeAndSend))
+        assertFalse(ConfirmationGate.requiresConfirmation(typeOnly))
+        // submit=true (can send messages / submit forms): gated like a send
+        val auth = gate.authorize(typeAndSend, PersonaId.JARVIS)
+        assertTrue(auth is ConfirmationGate.Authorization.Blocked)
+        val pending = (auth as ConfirmationGate.Authorization.Blocked).pending
+        assertTrue(pending.summary.contains("SUBMIT"))
+        assertTrue(gate.confirm(pending.id))
+        assertTrue(gate.authorize(typeAndSend, PersonaId.JARVIS) is ConfirmationGate.Authorization.Allowed)
+        // submit=false/absent: harmless visible typing stays friction-free
+        assertTrue(gate.authorize(typeOnly, PersonaId.JARVIS) is ConfirmationGate.Authorization.Allowed)
+        val noSubmitArg = call("type_text", """{"text":"draft"}""")
+        assertTrue(gate.authorize(noSubmitArg, PersonaId.MAYA) is ConfirmationGate.Authorization.Allowed)
+    }
+
+    @Test
+    fun `scroll and read_screen remain ungated harmless interactions`() {
+        val gate = gate()
+        assertTrue(
+            gate.authorize(call("scroll_screen", """{"direction":"down"}"""), PersonaId.JARVIS)
+                is ConfirmationGate.Authorization.Allowed
+        )
+        assertTrue(
+            gate.authorize(call("read_screen", "{}"), PersonaId.MAYA)
+                is ConfirmationGate.Authorization.Allowed
+        )
+    }
+
 }

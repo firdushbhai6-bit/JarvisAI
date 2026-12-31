@@ -68,7 +68,7 @@ class ConfirmationGate(
      */
     @Synchronized
     fun authorize(call: GeminiToolCall, persona: PersonaId): Authorization {
-        if (call.name !in SENSITIVE_TOOLS) return Authorization.Allowed
+        if (!requiresConfirmation(call)) return Authorization.Allowed
 
         val fingerprint = fingerprint(call)
         val now = nowMs()
@@ -121,16 +121,35 @@ class ConfirmationGate(
     companion object {
         const val DEFAULT_TTL_MS = 120_000L
 
-        /** Tools that always require explicit user confirmation at the execution layer. */
+        /** Tools that require explicit user confirmation at the execution layer. */
         val SENSITIVE_TOOLS: Set<String> = setOf(
             "make_call",
             "send_whatsapp_message",
             "write_termux_file",
+            // Any model-initiated click can hit irreversible UI (Delete, Send, Pay…)
+            "click_ui_element",
+            // Gated only when submit=true (see requiresConfirmation); typing
+            // without submitting is visible/reversible in the focused field.
+            "type_text",
             // run_termux_command: JarvisActionEngine consults
             // TermuxCommandPolicy first — Allowed (safe read-only) commands
             // never reach authorize(); RequiresConfirmation ones do.
             "run_termux_command"
         )
+
+        /**
+         * Whether [call] must be gated before execution. type_text is gated
+         * only when it submits (sends/enters); click_ui_element is always
+         * gated because a label can resolve to any — possibly destructive —
+         * control. Pure and unit-testable; used by both authorize() and
+         * JarvisActionEngine.securityPreCheck.
+         */
+        fun requiresConfirmation(call: GeminiToolCall): Boolean {
+            if (call.name == "type_text") {
+                return call.args.optBoolean("submit", false)
+            }
+            return call.name in SENSITIVE_TOOLS
+        }
 
         fun fingerprint(call: GeminiToolCall): String {
             val canonical = call.name + "|" + canonicalJson(call.args)
@@ -168,6 +187,10 @@ class ConfirmationGate(
                 "run_termux_command" -> "Termux command: ${args.optString("command").take(140)}"
                 "write_termux_file" ->
                     "Write Termux file ${args.optString("path")} (${args.optString("content").length} chars)"
+                "click_ui_element" ->
+                    "Tap the UI element '${args.optString("label")}' on the current screen"
+                "type_text" ->
+                    "Type and SUBMIT this text: '${args.optString("text").take(90)}'"
                 else -> "${call.name}: ${args.toString().take(140)}"
             }
         }

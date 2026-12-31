@@ -30,6 +30,23 @@ object UrlSafety {
     }
 
     /**
+     * Normalizes a model/user-supplied web address for [validatePublicUrl]:
+     * bare hosts get an https:// prefix; anything with an explicit non-http
+     * scheme (file:, ftp:, javascript:, intent:, …) returns null so callers
+     * fail closed. Pure function — unit-testable without network.
+     */
+    fun normalizeWebUrl(rawUrl: String): String? {
+        val raw = rawUrl.trim()
+        if (raw.isEmpty()) return null
+        val lower = raw.lowercase()
+        return when {
+            lower.startsWith("http://") || lower.startsWith("https://") -> raw
+            raw.contains("://") -> null
+            else -> "https://$raw"
+        }
+    }
+
+    /**
      * Validates [rawUrl] for a public-web fetch. Literal-IP hosts are
      * checked directly; hostnames are resolved and EVERY resolved address
      * must be public. (SafeDns re-checks at connect time regardless.)

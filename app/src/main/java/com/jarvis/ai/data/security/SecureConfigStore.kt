@@ -11,6 +11,16 @@ enum class ScreenAwarenessMode(val label: String) {
     CONTINUOUS("Continuous")
 }
 
+/** Fate of the legacy plaintext prefs file during secret migration. */
+enum class LegacyMigrationAction {
+    /** Encrypted copy written durably and read back OK — safe to wipe legacy. */
+    COPY_AND_WIPE,
+    /** A valid encrypted key already exists (or no legacy key) — wipe legacy only. */
+    WIPE_LEGACY,
+    /** Copy could not be verified — KEEP legacy file intact for recovery. */
+    KEEP_LEGACY
+}
+
 class SecureConfigStore(context: Context) {
 
     /**
@@ -46,7 +56,9 @@ class SecureConfigStore(context: Context) {
         isSecureStorageAvailable = false
         secureStorageError = "Secure encrypted storage is unavailable on this device " +
             "(${e.javaClass.simpleName}). Settings will not be saved persistently; " +
-            "your API key must be re-entered each launch."
+            "your API key must be re-entered each launch. Any previously saved key " +
+            "still in legacy plaintext storage was left untouched (never deleted) " +
+            "and will migrate automatically once secure storage works again."
         InMemorySharedPreferences()
     }
 
@@ -60,12 +72,35 @@ class SecureConfigStore(context: Context) {
     private fun migrateLegacyPlaintextSecrets(context: Context, encrypted: SharedPreferences) {
         runCatching {
             val legacy = context.getSharedPreferences("jarvis_fallback_prefs", Context.MODE_PRIVATE)
-            val legacyKey = legacy.getString(KEY_API_KEY, null)
-            if (!legacyKey.isNullOrBlank() && encrypted.getString(KEY_API_KEY, null).isNullOrBlank()) {
-                encrypted.edit().putString(KEY_API_KEY, legacyKey.trim()).apply()
+            val legacyKey = legacy.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
+            val encryptedKey = encrypted.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
+
+            // Durable write + read-back verification BEFORE anything is wiped:
+            // commit() (not apply()) so a process death mid-migration can
+            // never leave us having wiped the only copy of a valid key.
+            var writeVerified = false
+            if (legacyKey != null && encryptedKey == null) {
+                val committed = encrypted.edit().putString(KEY_API_KEY, legacyKey).commit()
+                writeVerified = committed &&
+                    encrypted.getString(KEY_API_KEY, null)?.trim() == legacyKey
             }
-            if (legacy.all.isNotEmpty()) {
-                legacy.edit().clear().apply()
+
+            when (planLegacyMigration(legacyKey, encryptedKey, writeVerified)) {
+                LegacyMigrationAction.COPY_AND_WIPE, LegacyMigrationAction.WIPE_LEGACY -> {
+                    if (legacy.all.isNotEmpty()) {
+                        legacy.edit().clear().commit()
+                    }
+                }
+                LegacyMigrationAction.KEEP_LEGACY -> {
+                    // Encrypted write could not be verified: leave the legacy
+                    // plaintext file intact as the recovery copy and tell the
+                    // user (without printing the secret anywhere).
+                    isSecureStorageAvailable = false
+                    secureStorageError = "Secure storage works, but migrating your " +
+                        "previously saved API key could not be verified. The old " +
+                        "key was kept in legacy storage for recovery; please " +
+                        "re-enter your API key in Settings."
+                }
             }
         }
     }
@@ -175,6 +210,24 @@ class SecureConfigStore(context: Context) {
         set(value) = prefs.edit().putString(KEY_SCREEN_MODE, value.name).apply()
 
     companion object {
+        /**
+         * Decides the fate of the legacy plaintext file during migration.
+         * Invariants: a valid encrypted key is never overwritten; the legacy
+         * file is wiped only when the encrypted copy was durably written AND
+         * read back, or a valid encrypted key already exists; otherwise it
+         * is KEPT for recovery (interruption / failed-write safety).
+         */
+        internal fun planLegacyMigration(
+            legacyKey: String?,
+            encryptedKey: String?,
+            encryptedWriteVerified: Boolean
+        ): LegacyMigrationAction = when {
+            !encryptedKey.isNullOrBlank() -> LegacyMigrationAction.WIPE_LEGACY
+            legacyKey.isNullOrBlank() -> LegacyMigrationAction.WIPE_LEGACY
+            encryptedWriteVerified -> LegacyMigrationAction.COPY_AND_WIPE
+            else -> LegacyMigrationAction.KEEP_LEGACY
+        }
+
         const val DEFAULT_MODEL = "gemini-2.5-flash"
         const val DEFAULT_SYSTEM_PROMPT =
             "You are JARVIS, a loyal, intelligent, and polite personal AI assistant and Android operator inspired by Iron Man's JARVIS. " +

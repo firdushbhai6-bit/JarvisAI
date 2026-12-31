@@ -139,4 +139,38 @@ class UrlSafetyTest {
         assertFalse(UrlSafety.isAllowedContentType("application/octet-stream"))
         assertFalse(UrlSafety.isAllowedContentType("video/mp4"))
     }
+
+    // ---- Round 2 FIX 3: open_url normalization + validation ----
+
+    private fun openCandidate(raw: String): UrlSafety.UrlVerdict? =
+        UrlSafety.normalizeWebUrl(raw)?.let { UrlSafety.validatePublicUrl(it) }
+
+    @Test
+    fun `normalizeWebUrl locks scheme to http and https`() {
+        assertEquals("https://example.com/page?q=1", UrlSafety.normalizeWebUrl("example.com/page?q=1"))
+        assertEquals("https://93.184.216.34/path", UrlSafety.normalizeWebUrl("https://93.184.216.34/path"))
+        assertEquals(null, UrlSafety.normalizeWebUrl("ftp://93.184.216.34/file"))
+        assertEquals(null, UrlSafety.normalizeWebUrl("file:///etc/passwd"))
+        assertEquals(null, UrlSafety.normalizeWebUrl("intent://scan#Intent;scheme=zxing;end"))
+        assertEquals(null, UrlSafety.normalizeWebUrl(""))
+        assertEquals(null, UrlSafety.normalizeWebUrl("   "))
+    }
+
+    @Test
+    fun `open_url style inputs are blocked for local and metadata targets`() {
+        assertTrue(openCandidate("http://127.0.0.1/admin") is UrlSafety.UrlVerdict.Rejected)
+        assertTrue(openCandidate("localhost:8080/admin") is UrlSafety.UrlVerdict.Rejected)
+        assertTrue(openCandidate("192.168.1.1/router") is UrlSafety.UrlVerdict.Rejected)
+        assertTrue(openCandidate("169.254.169.254/latest/meta-data/") is UrlSafety.UrlVerdict.Rejected)
+        assertTrue(openCandidate("http://[::1]/x") is UrlSafety.UrlVerdict.Rejected)
+        // Non-http(s) scheme can never even be normalized into a candidate:
+        assertEquals(null, openCandidate("ftp://93.184.216.34/file"))
+    }
+
+    @Test
+    fun `open_url style public links remain allowed`() {
+        assertTrue(openCandidate("https://93.184.216.34/path?q=1") is UrlSafety.UrlVerdict.Allowed)
+        assertTrue(openCandidate("93.184.216.34/article") is UrlSafety.UrlVerdict.Allowed)
+    }
+
 }

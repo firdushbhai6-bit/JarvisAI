@@ -63,7 +63,9 @@ class JarvisActionEngine(
                 TermuxCommandPolicy.Verdict.Allowed -> return null
             }
         }
-        val needsGate = call.name in ConfirmationGate.SENSITIVE_TOOLS ||
+        // FIX 1 (Round 2): click_ui_element is always gated; type_text is
+        // gated only when submit=true. Same shared gate for both personas.
+        val needsGate = ConfirmationGate.requiresConfirmation(call) ||
             call.name == "run_termux_command"
         if (!needsGate) return null
         return when (val auth = confirmationGate.authorize(call, activePersona())) {
@@ -430,12 +432,29 @@ class JarvisActionEngine(
 
             "open_url" -> {
                 val url = args.optString("url")
-                val safeUrl = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // FIX 3 (Round 2): same UrlSafety policy as web research —
+                // http/https only, no localhost/private/metadata targets.
+                // Browser redirects cannot downgrade the scheme (only
+                // http/https candidates are ever handed to the browser).
+                val candidate = UrlSafety.normalizeWebUrl(url)
+                if (candidate == null) {
+                    ToolExecutionResult(
+                        false,
+                        "Blocked by URL safety policy: only http/https URLs can be opened."
+                    )
+                } else when (val verdict = UrlSafety.validatePublicUrl(candidate)) {
+                    is UrlSafety.UrlVerdict.Rejected -> ToolExecutionResult(
+                        false,
+                        "Blocked by URL safety policy: ${verdict.reason}"
+                    )
+                    UrlSafety.UrlVerdict.Allowed -> {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(candidate)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                        ToolExecutionResult(true, "Opened $candidate.")
+                    }
                 }
-                context.startActivity(intent)
-                ToolExecutionResult(true, "Opened $safeUrl.")
             }
 
             "save_memory" -> {

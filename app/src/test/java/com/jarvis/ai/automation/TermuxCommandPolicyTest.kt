@@ -116,4 +116,70 @@ class TermuxCommandPolicyTest {
         val v = verdict("chmod 777 /data/data/com.termux/files/home/x")
         assertTrue(v is TermuxCommandPolicy.Verdict.RequiresConfirmation || v is TermuxCommandPolicy.Verdict.Rejected)
     }
+
+    // ---- Round 2 FIX 2: verified bypass regressions ----
+
+    @Test
+    fun `bare dollar expansion and IFS field splitting are rejected`() {
+        rejected("echo \$HOME")                    // env disclosure
+        rejected("echo \"\$HOME\"")                // double quotes still expand in bash
+        rejected("rm\$IFSfile.txt")                // AUDIT BYPASS: field-split into `rm file.txt`
+        rejected("cat\$IFS/etc/passwd")            // AUDIT BYPASS variant
+        rejected("echo \$1")
+        rejected("ls \$HOME")
+    }
+
+    @Test
+    fun `literal dollar via single quotes or escaping still works`() {
+        allowed("echo '\$HOME'")
+        allowed("echo \\\$HOME")
+        allowed("echo 'price is \$5'")
+    }
+
+    @Test
+    fun `command and builtin wrappers cannot invoke blocked executables`() {
+        rejected("command rm file.txt")           // AUDIT BYPASS
+        rejected("command chmod 777 file")
+        rejected("builtin cd /tmp")
+        rejected("setsid rm file.txt")
+        rejected("script -qec id /dev/null")
+        rejected("watch rm file.txt")
+    }
+
+    @Test
+    fun `build tools require confirmation because recipes execute arbitrary code`() {
+        needsConfirmation("make")
+        needsConfirmation("make -j4 release")
+        needsConfirmation("cmake --build build")
+        needsConfirmation("ninja")
+        needsConfirmation("gradle assembleDebug")
+        needsConfirmation("mvn package")
+    }
+
+    @Test
+    fun `awk execution escape requires confirmation`() {
+        needsConfirmation("awk 'BEGIN{print}' notes.txt")   // AUDIT BYPASS: awk system()
+        needsConfirmation("gawk '{print}' notes.txt")
+        needsConfirmation("mawk '{print}' notes.txt")
+    }
+
+    @Test
+    fun `sed in-place variants and w/e commands are gated, plain sed still works`() {
+        needsConfirmation("sed --in-place -e 's/a/b/' file.txt")  // AUDIT BYPASS
+        needsConfirmation("sed --in-place=.bak 's/a/b/' file.txt")
+        needsConfirmation("sed -ni '1p' file.txt")                // AUDIT BYPASS: clustered -ni
+        needsConfirmation("sed -n '1,5w out.txt' in.txt")
+        needsConfirmation("sed 'e echo hi' in.txt")
+        allowed("sed -n '1p' notes.txt")
+        allowed("sed 's/foo/bar/' notes.txt")
+    }
+
+    @Test
+    fun `cp truncate and rsync destruction routes are handled`() {
+        needsConfirmation("cp a.txt b.txt")        // silent overwrite: gated
+        rejected("truncate -s 0 victim.txt")       // AUDIT BYPASS: zeroing == rm
+        needsConfirmation("rsync -a src/ dst/")
+        needsConfirmation("rsync -a --delete src/ dst/")
+    }
+
 }

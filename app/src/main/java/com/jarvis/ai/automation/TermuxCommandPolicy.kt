@@ -41,7 +41,7 @@ object TermuxCommandPolicy {
 
     /** Executables rejected outright (destructive / privilege); confirmation never suffices. */
     private val DESTRUCTIVE = setOf(
-        "rm", "rmdir", "shred", "dd", "wipe",
+        "rm", "rmdir", "shred", "dd", "wipe", "truncate",
         "chmod", "chown", "chroot", "mount", "umount",
         "reboot", "shutdown", "halt", "poweroff"
     )
@@ -50,6 +50,8 @@ object TermuxCommandPolicy {
     private val WRAPPERS = setOf(
         "env", "timeout", "nice", "nohup", "xargs", "ionice", "stdbuf",
         "sudo", "su", "doas", "busybox", "eval", "exec",
+        // Round 2: these also run an arbitrary program named by later args.
+        "command", "builtin", "setsid", "script", "watch", "parallel",
         "bash", "sh", "zsh", "dash", "ash", "ksh"
     )
 
@@ -60,6 +62,11 @@ object TermuxCommandPolicy {
         "apt", "apt-get", "pkg", "pip", "pip2", "pip3", "npm", "yarn", "pnpm", "gem", "cargo",
         "curl", "wget",
         "python", "python2", "python3", "node", "deno", "ruby", "perl", "php", "lua",
+        // Round 2: awk can execute via system()/getline; build tools run
+        // arbitrary recipes from project files; cp/rsync overwrite files.
+        "awk", "gawk", "mawk", "nawk",
+        "make", "gmake", "cmake", "ninja", "gradle", "mvn", "ant", "bazel",
+        "cp", "rsync",
         "tar", "unzip", "gunzip", "7z", "7za"
     )
 
@@ -113,9 +120,22 @@ object TermuxCommandPolicy {
         if (executable == "find" && tokens.any { it == "-delete" || it == "-exec" || it == "-execdir" || it == "-ok" || it == "-okdir" }) {
             return Verdict.Rejected("find with -delete/-exec is blocked as destructive/indirect execution.")
         }
-        // sed -i writes files in place
-        if (executable == "sed" && tokens.any { it == "-i" || it.startsWith("-i") }) {
-            return Verdict.RequiresConfirmation("sed in-place editing modifies files.")
+        // sed -i writes files in place; also catch --in-place, clustered
+        // short flags containing i (e.g. -ni), and w/e script commands
+        // (write-to-file / execute-shell) which hide inside the script arg.
+        if (executable == "sed") {
+            val inPlace = tokens.any {
+                it == "--in-place" || it.startsWith("--in-place=") ||
+                    it.startsWith("-i") || Regex("^-([A-Za-z]*i[A-Za-z]*)\$").matches(it)
+            }
+            if (inPlace) {
+                return Verdict.RequiresConfirmation("sed in-place editing modifies files.")
+            }
+            if (tokens.any { sedScriptMayWriteOrExecute(it) }) {
+                return Verdict.RequiresConfirmation(
+                    "sed script contains write/execute (w/e) commands that run outside the inspected command."
+                )
+            }
         }
         // git: read-only subcommands allowed, mutations require confirmation
         if (executable == "git") {
@@ -140,6 +160,32 @@ object TermuxCommandPolicy {
         }
 
         return Verdict.Allowed
+    }
+
+    /**
+     * Heuristic sed script inspection: true when any ';'-separated segment,
+     * after an optional address (digits/commas/$/ /regex/), starts with the
+     * `w` (write file) or `e` (execute shell command) command letter, or a
+     * substitution carries the `w` flag. False positives only ever *gate*.
+     */
+    private fun sedScriptMayWriteOrExecute(token: String): Boolean {
+        val substitutionWrite = Regex("s/.*/w(\\s|\$)").containsMatchIn(token)
+        if (substitutionWrite) return true
+        for (rawSegment in token.split(';')) {
+            var rest = rawSegment.trimStart()
+            if (rest.startsWith("s/")) continue // substitution: 'w' flag handled above
+            var i = 0
+            while (i < rest.length && (rest[i].isDigit() || rest[i] == ',' || rest[i] == '$' || rest[i] == ' ')) i++
+            if (i < rest.length && rest[i] == '/') {
+                val end = rest.indexOf('/', i + 1)
+                if (end >= 0) i = end + 1
+            }
+            rest = rest.substring(i.coerceAtMost(rest.length)).trimStart()
+            if (rest == "e" || rest.startsWith("e ") || rest == "w" || rest.startsWith("w ")) {
+                return true
+            }
+        }
+        return false
     }
 
     private val ENV_PREFIX = Regex("^[A-Za-z_][A-Za-z0-9_]*=.*")
@@ -180,8 +226,9 @@ object TermuxCommandPolicy {
                     c == '`' -> return LexResult.OperatorsFound(
                         "Command substitution (backticks) is not allowed."
                     )
-                    c == '$' && i + 1 < input.length && (input[i + 1] == '(' || input[i + 1] == '{') ->
-                        return LexResult.OperatorsFound("Command/parameter substitution is not allowed.")
+                    c == '$' -> return LexResult.OperatorsFound(
+                        "Dollar expansion is not allowed: bare variables and field-splitting (for example IFS) cannot be inspected safely. Use single quotes for literal text."
+                    )
                     c == '\'' -> { state = 1; hasCurrent = true }
                     c == '"' -> { state = 2; hasCurrent = true }
                     c == '\\' -> {
@@ -197,8 +244,9 @@ object TermuxCommandPolicy {
                 else -> when {
                     c == '"' -> state = 0
                     c == '`' -> return LexResult.OperatorsFound("Command substitution (backticks) is not allowed.")
-                    c == '$' && i + 1 < input.length && (input[i + 1] == '(' || input[i + 1] == '{') ->
-                        return LexResult.OperatorsFound("Command/parameter substitution is not allowed.")
+                    c == '$' -> return LexResult.OperatorsFound(
+                        "Dollar expansion is not allowed: bare variables and field-splitting (for example IFS) cannot be inspected safely. Use single quotes for literal text."
+                    )
                     c == '\\' -> {
                         if (i + 1 >= input.length) return LexResult.Uninspectable("Dangling escape at end of command.")
                         val next = input[i + 1]
