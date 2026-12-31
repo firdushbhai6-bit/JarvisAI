@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
@@ -65,6 +66,8 @@ class JarvisFloatingService : Service() {
     private var responseText: TextView? = null
     private var micButton: Button? = null
     private var panelTitle: TextView? = null
+    /** Set by ACTION_SHOW_POPUP when the service must start first: show the popup right after creation. */
+    private var showPanelOnCreate = false
     private var personaSwitchButton: Button? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -84,6 +87,18 @@ class JarvisFloatingService : Service() {
                 app.voiceEngine.setBackgroundLoop(false)
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_SHOW_POPUP -> {
+                if (bubbleView != null) {
+                    // Service already running (assistant gesture again):
+                    // restore the SAME existing popup, never a second one.
+                    isExpanded = true
+                    expandedPanel?.visibility = View.VISIBLE
+                    return START_STICKY
+                }
+                // Not created yet: fall through to the normal foreground
+                // start below, then show the popup (showPanelOnCreate).
+                showPanelOnCreate = true
             }
             ACTION_TOGGLE_MIC -> {
                 val next = !app.voiceEngine.isBackgroundLoopActive.value
@@ -114,6 +129,11 @@ class JarvisFloatingService : Service() {
 
         if (Settings.canDrawOverlays(this) && bubbleView == null) {
             createFloatingBubble()
+        }
+        if (showPanelOnCreate) {
+            showPanelOnCreate = false
+            isExpanded = true
+            expandedPanel?.visibility = View.VISIBLE
         }
         observeBrainState()
 
@@ -316,11 +336,35 @@ class JarvisFloatingService : Service() {
             btnRow.addView(screenBtn)
             btnRow.addView(openBtn)
 
+            // Explicit popup lifecycle row: Minimize collapses back to the
+            // bubble; Exit stops the whole assistant service (user-controlled).
+            val panelRow2 = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val minimizeBtn = Button(context).apply {
+                text = "Minimize"
+                textSize = 11f
+                setOnClickListener { toggleExpanded() }
+            }
+            val exitBtn = Button(context).apply {
+                text = "Exit assistant"
+                textSize = 11f
+                setOnClickListener {
+                    startService(
+                        Intent(context, JarvisFloatingService::class.java)
+                            .setAction(ACTION_STOP)
+                    )
+                }
+            }
+            panelRow2.addView(minimizeBtn)
+            panelRow2.addView(exitBtn)
+
             addView(title)
             addView(status)
             addView(resp)
             addView(personaBtn)
             addView(btnRow)
+            addView(panelRow2)
         }
     }
 
@@ -450,6 +494,34 @@ class JarvisFloatingService : Service() {
         const val NOTIFICATION_ID = 2001
         const val ACTION_STOP = "com.jarvis.ai.STOP_FLOATING_HUD"
         const val ACTION_TOGGLE_MIC = "com.jarvis.ai.TOGGLE_BACKGROUND_MIC"
+        const val ACTION_SHOW_POPUP = "com.jarvis.ai.SHOW_FLOATING_POPUP"
+
+        /**
+         * Assistant-gesture entry (power-button Default Assistant): ensure
+         * the ONE floating service is running and its existing popup is
+         * visible. Reuses the running service when present -- never
+         * creates a duplicate bubble/panel/service. Called from the
+         * transparent AssistantEntryActivity (a foreground activity start,
+         * which permits the FGS start on Android 12+).
+         */
+        fun showAssistantPopup(context: Context) {
+            val intent = Intent(context, JarvisFloatingService::class.java)
+                .setAction(ACTION_SHOW_POPUP)
+            try {
+                if (_isRunning.value) {
+                    context.startService(intent)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                // Some OEMs/restrictions can still refuse a background FGS
+                // start; the bubble service's START_STICKY + the in-app
+                // restore control remain the supported fallback paths.
+                runCatching { context.startService(intent) }
+            }
+        }
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
