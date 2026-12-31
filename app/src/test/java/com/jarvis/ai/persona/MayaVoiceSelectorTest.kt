@@ -103,4 +103,16 @@ class MayaVoiceSelectorTest {
         assertNull(resolved)
     }
 
+    @Test
+    fun `hindi female voice preferred for hindi replies`() {
+        // MAYA must speak Hindi replies with a Hindi voice, preferring the
+        // female-hinted one over a higher-quality male Hindi voice.
+        val voices = listOf(
+            voice("hi-in-male-voice", "hi-IN", quality = 500),
+            voice("hi-in-female-voice", "hi-IN", quality = 300)
+        )
+        val resolved = MayaVoiceSelector.resolveVoice(voices, "hi", null)
+        assertEquals("hi-in-female-voice", resolved?.name)
+    }
+
 }

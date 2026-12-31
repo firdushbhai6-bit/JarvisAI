@@ -106,4 +106,50 @@ class PersonaSwitchParserTest {
         assertNull(PersonaSwitchParser.parse("माया, सुनो", PersonaId.MAYA))
         assertNull(PersonaSwitchParser.parse("Jarvis, listen", PersonaId.JARVIS))
     }
+
+    // ---- Master requirement: exact switch wording, both directions ----
+
+    @Test
+    fun `jarvis active - jarvis maya ko bulao devanagari`() {
+        val sw = PersonaSwitchParser.parse("जार्विस, माया को बुलाओ।", PersonaId.JARVIS)
+        assertEquals(PersonaId.MAYA, sw?.target)
+        assertEquals("", sw?.remainder)
+    }
+
+    @Test
+    fun `jarvis active - tum chale jao maya ko bhejo devanagari`() {
+        val sw = PersonaSwitchParser.parse("जार्विस, तुम चले जाओ, माया को भेजो।", PersonaId.JARVIS)
+        assertEquals(PersonaId.MAYA, sw?.target)
+        assertEquals("", sw?.remainder)
+    }
+
+    @Test
+    fun `maya active - maya jarvis ko bulao devanagari`() {
+        val sw = PersonaSwitchParser.parse("माया, जार्विस को बुलाओ।", PersonaId.MAYA)
+        assertEquals(PersonaId.JARVIS, sw?.target)
+        assertEquals("", sw?.remainder)
+    }
+
+    @Test
+    fun `maya active - tum chali jao jarvis ko bhejo devanagari`() {
+        val sw = PersonaSwitchParser.parse("माया, तुम चली जाओ, जार्विस को भेजो।", PersonaId.MAYA)
+        assertEquals(PersonaId.JARVIS, sw?.target)
+        assertEquals("", sw?.remainder)
+    }
+
+    @Test
+    fun `hinglish latin switch phrases both directions`() {
+        assertEquals(
+            PersonaId.MAYA,
+            PersonaSwitchParser.parse("Jarvis Maya ko bulao", PersonaId.JARVIS)?.target
+        )
+        assertEquals(
+            PersonaId.JARVIS,
+            PersonaSwitchParser.parse("Maya Jarvis ko bhejo", PersonaId.MAYA)?.target
+        )
+        assertEquals(
+            PersonaId.MAYA,
+            PersonaSwitchParser.parse("Maya ko bhejo", PersonaId.JARVIS)?.target
+        )
+    }
 }

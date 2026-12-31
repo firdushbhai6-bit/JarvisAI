@@ -41,4 +41,18 @@ class PersonaScopeTest {
     fun `jarvis greeting unchanged`() {
         assertEquals("Yes sir, I am listening.", PersonaManager.greetingFor(PersonaId.JARVIS, 3))
     }
+
+    @Test
+    fun `handoff lines are exact per outgoing persona`() {
+        // Pure voice switch: the OUTGOING persona speaks its own line.
+        // JARVIS: masculine form. MAYA: feminine form + her address "बाबू".
+        assertEquals(
+            "ठीक है, मैं माया को भेज रहा हूँ।",
+            PersonaManager.handoffLine(PersonaId.JARVIS)
+        )
+        assertEquals(
+            "ठीक है बाबू, मैं जार्विस को भेज रही हूँ।",
+            PersonaManager.handoffLine(PersonaId.MAYA)
+        )
+    }
 }
