@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import com.jarvis.ai.data.db.AppUsageEntity
 import com.jarvis.ai.data.db.JarvisDao
 import com.jarvis.ai.gemini.ToolExecutionResult
+import com.jarvis.ai.persona.PersonaId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

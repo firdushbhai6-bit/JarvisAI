@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.jarvis.ai.persona.MayaVoiceSelector
 import com.jarvis.ai.ui.JarvisViewModel
 import com.jarvis.ai.ui.theme.JarvisAmber
 import com.jarvis.ai.ui.theme.JarvisBg
@@ -53,6 +54,8 @@ import com.jarvis.ai.ui.theme.JarvisCyan
 import com.jarvis.ai.ui.theme.JarvisGreen
 import com.jarvis.ai.ui.theme.JarvisMuted
 import com.jarvis.ai.ui.theme.JarvisText
+import com.jarvis.ai.ui.theme.MayaCard
+import com.jarvis.ai.ui.theme.MayaRose
 
 @Composable
 fun SettingsScreen(
