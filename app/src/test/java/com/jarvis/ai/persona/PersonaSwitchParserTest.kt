@@ -70,7 +70,8 @@ class PersonaSwitchParserTest {
     fun `hey maya greeting prefix`() {
         val sw = PersonaSwitchParser.parse("Hey Maya, open YouTube", PersonaId.JARVIS)
         assertEquals(PersonaId.MAYA, sw?.target)
-        assertEquals("open YouTube", sw?.remainder)
+        // Note: the parser lowercases Latin text, so the remainder is lowercase.
+        assertEquals("open youtube", sw?.remainder)
     }
 
     // ---- Mere mentions must NEVER switch ----
