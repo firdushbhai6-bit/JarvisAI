@@ -53,13 +53,29 @@ class PersonaManager(
         const val JARVIS_GREETING = "Yes sir, I am listening."
 
         /**
+         * Natural pause between the outgoing persona finishing its line and
+         * the incoming persona becoming active / announcing itself.
+         */
+        const val HANDOFF_DELAY_MS = 700L
+
+        /**
          * Exact line spoken by the OUTGOING persona (in its own voice) when a
-         * pure voice switch hands over to the other persona: JARVIS uses the
-         * masculine form, MAYA the feminine form with her usual address.
+         * pure voice switch hands over: JARVIS masculine, MAYA feminine.
+         * Spoken to COMPLETION (TTS callback) before the switch happens --
+         * the outgoing persona never vanishes mid-sentence.
          */
         fun handoffLine(from: PersonaId): String = when (from) {
-            PersonaId.JARVIS -> "ठीक है, मैं माया को भेज रहा हूँ।"
-            PersonaId.MAYA -> "ठीक है बाबू, मैं जार्विस को भेज रही हूँ।"
+            PersonaId.JARVIS -> "ठीक है, मैं जा रहा हूँ, MAYA को भेज रहा हूँ।"
+            PersonaId.MAYA -> "ठीक है, मैं जा रही हूँ, JARVIS को भेज रही हूँ।"
+        }
+
+        /**
+         * Exact line spoken by the INCOMING persona (in its own voice) right
+         * after a pure voice switch makes it active.
+         */
+        fun incomingLine(to: PersonaId): String = when (to) {
+            PersonaId.JARVIS -> "JARVIS आ गया है।"
+            PersonaId.MAYA -> "MAYA आ गई है।"
         }
 
         fun greetingFor(persona: PersonaId, rotationIndex: Int): String = when (persona) {

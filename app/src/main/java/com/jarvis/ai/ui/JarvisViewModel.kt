@@ -98,6 +98,39 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun confirmPendingAction() = app.brain.confirmPendingAction()
     fun cancelPendingAction() = app.brain.cancelPendingAction()
 
+    val gmailState: StateFlow<com.jarvis.ai.gmail.GmailUiState> = app.gmailManager.state
+
+    fun connectGmail(context: android.content.Context) {
+        app.gmailManager.startConnect(context)
+    }
+
+    fun disconnectGmail() {
+        app.gmailManager.disconnect()
+    }
+
+    private val _skillStatuses =
+        MutableStateFlow<List<Pair<com.jarvis.ai.skills.SkillDefinition, com.jarvis.ai.skills.SkillStatus>>>(emptyList())
+    val skillStatuses: StateFlow<List<Pair<com.jarvis.ai.skills.SkillDefinition, com.jarvis.ai.skills.SkillStatus>>> =
+        _skillStatuses.asStateFlow()
+
+    init {
+        refreshSkills()
+    }
+
+    /** Re-resolves live skill statuses (permissions, services, roles). */
+    fun refreshSkills() {
+        _skillStatuses.value =
+            com.jarvis.ai.skills.SkillStatusResolver.resolve(app, app.gmailManager.state.value)
+    }
+
+    /** Opens the official Android settings page a skill needs (if any). */
+    fun openSkillSettings(skill: com.jarvis.ai.skills.SkillDefinition) {
+        val intent = com.jarvis.ai.skills.SkillStatusResolver.permissionIntent(app, skill)
+        if (intent != null) {
+            runCatching { app.startActivity(intent) }
+        }
+    }
+
     /** Tap-switch from the UI: silent (no greeting), per UX spec. */
     fun switchPersona(persona: PersonaId) {
         app.personaManager.switchTo(persona)

@@ -2,6 +2,7 @@ package com.jarvis.ai.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,9 +26,11 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -51,6 +54,7 @@ import com.jarvis.ai.gemini.JarvisUiState
 import com.jarvis.ai.persona.PersonaId
 import com.jarvis.ai.ui.JarvisViewModel
 import com.jarvis.ai.ui.components.AiAvatar
+import com.jarvis.ai.ui.components.EnergyCoreBackdrop
 import com.jarvis.ai.ui.components.AvatarState
 import com.jarvis.ai.ui.components.avatarStateFor
 import com.jarvis.ai.ui.components.avatarStateLabel
@@ -92,6 +96,13 @@ fun HudScreen(vm: JarvisViewModel) {
     val isFloating by vm.isFloatingActive.collectAsState()
     val isBackgroundLoop by vm.isBackgroundLoopActive.collectAsState()
     val pendingConfirmation by vm.pendingConfirmation.collectAsState()
+    val jarvisMemories by vm.jarvisMemories.collectAsState()
+    val mayaMemories by vm.mayaMemories.collectAsState()
+    val gmailState by vm.gmailState.collectAsState()
+    val skillStatuses by vm.skillStatuses.collectAsState()
+    // Skill statuses depend on live device state (permissions/services);
+    // re-resolve whenever the lobby becomes visible.
+    LaunchedEffect(Unit) { vm.refreshSkills() }
 
     val isMaya = activePersona == PersonaId.MAYA
     val personaName = if (isMaya) vm.config.mayaAssistantName else vm.config.assistantName
@@ -216,12 +227,19 @@ fun HudScreen(vm: JarvisViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                AiAvatar(
-                    persona = activePersona,
-                    state = avatarState,
-                    onClick = { vm.toggleListening() },
-                    size = if (compact) 168.dp else 210.dp
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    EnergyCoreBackdrop(
+                        state = avatarState,
+                        accent = accent,
+                        modifier = Modifier.size(if (compact) 242.dp else 296.dp)
+                    )
+                    AiAvatar(
+                        persona = activePersona,
+                        state = avatarState,
+                        onClick = { vm.toggleListening() },
+                        size = if (compact) 168.dp else 210.dp
+                    )
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = when {
@@ -390,6 +408,112 @@ fun HudScreen(vm: JarvisViewModel) {
         }
 
         @Composable
+        fun memoryStatusRow() {
+            val defaultAssistantReady = skillStatuses.firstOrNull {
+                it.first.id == "default_assistant"
+            }?.second == com.jarvis.ai.skills.SkillStatus.READY
+            val gmailConnected =
+                gmailState.connection == com.jarvis.ai.gmail.GmailConnectionState.CONNECTED
+            @Composable
+            fun miniCard(label: String, value: String, on: Boolean, modifier: Modifier) {
+                Column(
+                    modifier = modifier
+                        .background(if (isMaya) MayaCard else JarvisCard, RoundedCornerShape(10.dp))
+                        .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                        .padding(7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusDot(on = on)
+                        Spacer(Modifier.width(4.dp))
+                        Text(label, color = JarvisMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Text(
+                        text = value,
+                        color = if (on) JarvisGreen else JarvisMuted,
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+            miniCard("JARVIS MEMORY", "${jarvisMemories.size} facts", jarvisMemories.isNotEmpty(), Modifier.weight(1f))
+            miniCard("MAYA MEMORY", "${mayaMemories.size} facts", mayaMemories.isNotEmpty(), Modifier.weight(1f))
+            miniCard("GMAIL", if (gmailConnected) "Connected" else "Off", gmailConnected, Modifier.weight(1f))
+            miniCard("ASSISTANT", if (defaultAssistantReady) "Default" else "Check skills", defaultAssistantReady, Modifier.weight(1f))
+            }
+        }
+
+        @Composable
+        fun aiControlsRow() {
+            val aiOn = isListening || isBackgroundLoop
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = { vm.toggleListening() },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (aiOn) "Stop AI" else "Start AI", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        vm.toggleFloatingAssistant()
+                        vm.refreshSkills()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (isFloating) "Stop floating" else "Show floating", fontSize = 12.sp)
+                }
+            }
+        }
+
+        @Composable
+        fun skillsPanel(modifier: Modifier) {
+            DashboardPanel(title = "SKILLS & PERMISSIONS", accent = accent, isMaya = isMaya) {
+                if (skillStatuses.isEmpty()) {
+                    Text("Checking device capabilities…", color = JarvisMuted, fontSize = 11.sp)
+                } else {
+                    LazyColumn(modifier = modifier.fillMaxWidth()) {
+                        items(skillStatuses, key = { it.first.id }) { (skill, status) ->
+                            val ready = status == com.jarvis.ai.skills.SkillStatus.READY
+                            val statusColor = when (status) {
+                                com.jarvis.ai.skills.SkillStatus.READY -> JarvisGreen
+                                com.jarvis.ai.skills.SkillStatus.UNAVAILABLE -> JarvisMuted
+                                else -> JarvisAmber
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !ready) { vm.openSkillSettings(skill) }
+                                    .padding(vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StatusDot(on = ready)
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(skill.title, color = JarvisText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        skill.description +
+                                            (skill.permissionLabel?.let { " • $it" } ?: "") +
+                                            " • ${skill.confirmation.label}",
+                                        color = JarvisMuted, fontSize = 9.sp
+                                    )
+                                }
+                                Text(status.label, color = statusColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        @Composable
         fun conversationPanel(modifier: Modifier) {
             LazyColumn(
                 state = listState,
@@ -514,6 +638,9 @@ fun HudScreen(vm: JarvisViewModel) {
                             avatarPanel(compact = false)
                         }
                         systemPanel(vertical = true)
+                        memoryStatusRow()
+                        aiControlsRow()
+                        skillsPanel(modifier = Modifier.weight(1f))
                     }
                     Column(
                         modifier = Modifier.weight(1.15f).fillMaxHeight(),
@@ -534,6 +661,10 @@ fun HudScreen(vm: JarvisViewModel) {
                 activityPanel()
                 Spacer(Modifier.height(6.dp))
                 systemPanel(vertical = false)
+                memoryStatusRow()
+                aiControlsRow()
+                Spacer(Modifier.height(6.dp))
+                skillsPanel(modifier = Modifier.height(190.dp))
                 Spacer(Modifier.height(8.dp))
                 conversationPanel(modifier = Modifier.weight(1f))
                 Spacer(Modifier.height(8.dp))

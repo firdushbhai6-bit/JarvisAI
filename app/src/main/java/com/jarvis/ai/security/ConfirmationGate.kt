@@ -184,6 +184,11 @@ class ConfirmationGate(
             // Gated only when submit=true (see requiresConfirmation); typing
             // without submitting is visible/reversible in the focused field.
             "type_text",
+            // gmail_send_reply: sending email ALWAYS needs the user's
+            // spoken approval of the exact stored draft (see classify);
+            // listed here so the execution layer gates it even if classify
+            // behaviour ever changes.
+            "gmail_send_reply",
             // run_termux_command: JarvisActionEngine consults
             // TermuxCommandPolicy first — Allowed (safe read-only) commands
             // never reach authorize(); RequiresConfirmation ones do.
@@ -244,6 +249,8 @@ class ConfirmationGate(
                     "Tap the UI element '${args.optString("label")}' on the current screen"
                 "type_text" ->
                     "Type and SUBMIT this text: '${args.optString("text").take(90)}'"
+                "gmail_send_reply" ->
+                    "Send prepared Gmail reply (draft ${args.optString("draft_id").take(8)})"
                 else -> "${call.name}: ${args.toString().take(140)}"
             }
         }
@@ -321,11 +328,25 @@ class ConfirmationGate(
                 }
             }
             if (call.name == "write_termux_file") return GateDecision.SPOKEN_CONFIRM
+            // Email sending is NEVER direct: even an explicit "भेज दो"
+            // command only reaches the spoken-approval prompt, which reads
+            // the exact stored draft back. The approval itself arrives via
+            // the trusted pending-confirmation path, never from email or
+            // model content.
+            if (call.name == "gmail_send_reply") return GateDecision.SPOKEN_CONFIRM
             if (!requiresConfirmation(call)) return GateDecision.DIRECT
-            return if (userCommandAuthorizes(call, userCommandText)) {
-                GateDecision.DIRECT
-            } else {
-                GateDecision.SPOKEN_CONFIRM
+            return when {
+                userCommandAuthorizes(call, userCommandText) -> GateDecision.DIRECT
+                // The user's own utterance is an explicit command turn: the
+                // command itself authorizes that turn's ordinary work -- no
+                // confirmation round-trip. Financial and destructive-Termux
+                // classifications above still win, and person-payload tools
+                // (call/WhatsApp) still need the named person/message to
+                // have come from the user (see below).
+                isExplicitCommandTurn(userCommandText) &&
+                    !targetsUnutteredPersonPayload(call, userCommandText) ->
+                    GateDecision.DIRECT
+                else -> GateDecision.SPOKEN_CONFIRM
             }
         }
 
@@ -336,6 +357,7 @@ class ConfirmationGate(
                 .filter { it.isNotBlank() }
 
         private val SYNONYM_GROUPS: List<Set<String>> = listOf(
+            setOf("search", "सर्च", "खोजो", "खोज"),
             setOf("install", "download", "get", "इंस्टॉल", "डाउनलोड", "प्राप्त"),
             setOf("send", "भेजो", "भेजें", "भेज"),
             setOf("open", "play", "खोलो", "खोलें", "चलाओ", "चलाएं", "बजाओ", "खोल"),
@@ -390,6 +412,53 @@ class ConfirmationGate(
                 }
                 else -> false
             }
+        }
+
+        /**
+         * Person-payload carve-out for explicit command turns: a command
+         * verb alone never authorizes calling a person the user did not
+         * name ("पापा को कॉल करो" must not silently call राहुल), nor
+         * sending message text the user never dictated. Those two tools
+         * keep the provenance requirement -- one spoken question beats
+         * acting on a wrong/invented recipient. Everything else (clicks,
+         * typing, opening, navigating) follows the command directly.
+         */
+        private fun targetsUnutteredPersonPayload(
+            call: GeminiToolCall,
+            userCommandText: String
+        ): Boolean =
+            (call.name == "make_call" || call.name == "send_whatsapp_message") &&
+                !userCommandAuthorizes(call, userCommandText)
+
+        private val COMMAND_VERBS: Set<String> = setOf(
+            // Hindi / Hinglish imperatives
+            "खोलो", "खोल", "चलाओ", "चला", "बजाओ", "बजा", "भेजो", "भेज", "सर्च", "खोजो", "खोज",
+            "क्लिक", "टैप", "डाउनलोड", "कॉल", "लगाओ", "बढ़ाओ", "घटाओ", "करो", "कर", "दिखाओ",
+            "सुनाओ", "जाओ", "भेजिए", "खोलिए", "चलाइए", "उठाओ", "डालो", "लाओ", "बंद", "चालू",
+            // English imperatives
+            "open", "play", "search", "send", "click", "tap", "download", "install", "call",
+            "turn", "start", "stop", "show", "launch", "run", "navigate", "go", "set", "make",
+            "put", "switch", "close", "press", "type", "write", "dial"
+        )
+
+        private val NEGATION_STARTERS: Set<String> = setOf("मत", "नहीं", "don", "never", "no")
+
+        /**
+         * True when the user's utterance is an explicit command (contains an
+         * imperative verb) rather than a read/report/question turn. In such
+         * a turn the user has already commanded the work, so sensitive steps
+         * of that turn execute directly -- this is what stops the
+         * confirmation loop on multi-step flows (open -> search -> click
+         * result) where interim UI labels never echo the user's words.
+         * Turns STARTING with a negation are never explicit commands.
+         * Only ever fed the user's own live utterance (screen/web content
+         * never reaches this check), so injection turns stay gated.
+         */
+        fun isExplicitCommandTurn(userCommandText: String): Boolean {
+            val toks = tokensOf(userCommandText)
+            if (toks.isEmpty()) return false
+            if (toks.first() in NEGATION_STARTERS) return false
+            return toks.any { it in COMMAND_VERBS }
         }
 
         /**

@@ -393,4 +393,168 @@ class ConfirmationGateTest {
         assertTrue(spokenM.contains("Delete"))
     }
 
+
+    // ---- Explicit command turns execute directly (no confirmation loop) ----
+
+    @Test
+    fun `explicit command turn executes clicks directly even without label echo`() {
+        val gate = gate()
+        // The YouTube search icon label "Search" never appears in the user's
+        // Hindi words, yet the turn is an explicit command (खोलो/चलाओ):
+        val searchIcon = call("click_ui_element", """{"label":"Search"}""")
+        val userText = "YouTube खोलो और गाना चलाओ"
+        assertTrue(ConfirmationGate.isExplicitCommandTurn(userText))
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(searchIcon, userText)
+        )
+        for (persona in PersonaId.values()) {
+            assertTrue(
+                gate.authorize(searchIcon, persona, userText)
+                    is ConfirmationGate.Authorization.Allowed
+            )
+        }
+    }
+
+    @Test
+    fun `follow-up command opens previous search result directly`() {
+        val title = call(
+            "click_ui_element",
+            """{"label":"Dil De Diya | Kumar Sanu | Alka Yagnik"}"""
+        )
+        // "अब इस गाने को खोलो" names no title -- the explicit command plus
+        // conversation context authorizes opening the matched result.
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(title, "अब इस गाने को खोलो")
+        )
+    }
+
+    @Test
+    fun `multi-step voice command executes every step directly`() {
+        val gate = gate()
+        val userText = "यूट्यूब खोलो, Dil De Diya सर्च करो और सही गाना चला दो"
+        val steps = listOf(
+            call("open_app", """{"app_name":"YouTube"}"""),
+            call("click_ui_element", """{"label":"Search"}"""),
+            call("type_text", """{"text":"Dil De Diya","submit":true}"""),
+            call("click_ui_element", """{"label":"Dil De Diya | Kumar Sanu"}""")
+        )
+        for (persona in PersonaId.values()) {
+            for (step in steps) {
+                assertEquals(
+                    ConfirmationGate.GateDecision.DIRECT,
+                    ConfirmationGate.classify(step, userText)
+                )
+                assertTrue(
+                    gate.authorize(step, persona, userText)
+                        is ConfirmationGate.Authorization.Allowed
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `read and report turns are not explicit commands`() {
+        assertFalse(ConfirmationGate.isExplicitCommandTurn("स्क्रीन पढ़ो और बताओ इसमें क्या है"))
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(clickDelete, "स्क्रीन पढ़ो और बताओ इसमें क्या है")
+        )
+        // Negation-led turns never count as commands:
+        assertFalse(ConfirmationGate.isExplicitCommandTurn("मत करो, सिर्फ़ पढ़ो"))
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(clickDelete, "मत करो, सिर्फ़ पढ़ो")
+        )
+    }
+
+    @Test
+    fun `back navigation and app opening stay direct`() {
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(
+                call("navigate_system", """{"action":"back"}"""),
+                "वापस जाओ"
+            )
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(
+                call("open_app", """{"app_name":"WhatsApp"}"""),
+                "WhatsApp खोलो"
+            )
+        )
+    }
+
+
+    @Test
+    fun `explicit command still gates wrong-recipient calls and invented messages`() {
+        // Person-payload carve-out: a command verb alone never authorizes
+        // calling someone the user did not name...
+        val rahulCall = call("make_call", """{"contact_name":"राहुल"}""")
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(rahulCall, "पापा को कॉल करो")
+        )
+        // ...nor sending message text the user never dictated:
+        val invented = call(
+            "send_whatsapp_message",
+            """{"contact_name":"राहुल","message":"आपका खाता बंद हो गया है"}"""
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(invented, "WhatsApp पर राहुल को मैसेज भेजो")
+        )
+        // ...but the named, user-dictated send executes directly:
+        val dictated = call(
+            "send_whatsapp_message",
+            """{"contact_name":"राहुल","message":"कल मिलते हैं"}"""
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(dictated, "WhatsApp पर राहुल को बोलो कल मिलते हैं")
+        )
+    }
+
+
+    // ---- Gmail: sending always needs spoken approval of the stored draft ----
+
+    @Test
+    fun `gmail send is spoken-gated even for explicit send commands`() {
+        val send = call("gmail_send_reply", """{"draft_id":"abc123"}""")
+        // Even a direct "send this reply" command never sends directly:
+        // the stored draft is read back and approval is asked first.
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(send, "यह जवाब भेज दो")
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(send, "send this reply now")
+        )
+        assertTrue(ConfirmationGate.requiresConfirmation(send))
+        assertTrue(ConfirmationGate.summarize(send).contains("Gmail"))
+        for (persona in PersonaId.values()) {
+            assertTrue(
+                gate().authorize(send, persona, "यह जवाब भेज दो")
+                    is ConfirmationGate.Authorization.Blocked
+            )
+        }
+    }
+
+    @Test
+    fun `gmail draft preparation itself is not gated`() {
+        // Preparing a draft sends nothing, so it runs directly; only the
+        // send step needs approval.
+        val prep = call(
+            "gmail_prepare_reply",
+            """{"message_id":"m1","reply_text":"धन्यवाद, कल बात करते हैं"}"""
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(prep, "इसका जवाब तैयार करो")
+        )
+    }
+
 }

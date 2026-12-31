@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.jarvis.ai.automation.ClickTargetMatcher
 import com.jarvis.ai.data.security.ScreenAwarenessMode
 import java.lang.ref.WeakReference
 
@@ -82,29 +83,63 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     fun clickByLabel(label: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val target = label.trim().lowercase()
-        if (target.isBlank()) return false
+        if (label.trim().isBlank()) return false
 
-        fun findAndClick(node: AccessibilityNodeInfo?): Boolean {
-            if (node == null || node.isPassword) return false
-            val text = node.text?.toString()?.trim()?.lowercase().orEmpty()
-            val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
-            if (text == target || desc == target || text.contains(target) || desc.contains(target)) {
-                var clickableNode: AccessibilityNodeInfo? = node
-                while (clickableNode != null && !clickableNode.isClickable) {
-                    clickableNode = clickableNode.parent
-                }
-                if (clickableNode != null && clickableNode.isClickable) {
-                    return clickableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        // Collect every plausible node first, then choose by exactness
+        // (ClickTargetMatcher). The previous depth-first first-match could
+        // click a wrong earlier node whose text merely CONTAINS the label
+        // (e.g. "DILRUBA DILNASHEEN" for "Dil De Diya"). The actionable
+        // node is the nearest clickable ancestor (the row), falling back
+        // to a clickable descendant (the thumbnail) -- text-node clicks on
+        // non-clickable leaves no longer silently fail.
+        val candidates = mutableListOf<ClickTargetMatcher.Candidate>()
+        val actionables = mutableListOf<AccessibilityNodeInfo?>()
+
+        fun findClickableDescendant(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+            if (depth <= 0) return null
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                if (child.isPassword) continue
+                if (child.isClickable) return child
+                findClickableDescendant(child, depth - 1)?.let { return it }
+            }
+            return null
+        }
+
+        fun resolveActionable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            var current: AccessibilityNodeInfo? = node
+            var hops = 0
+            while (current != null && hops < 12) {
+                if (current.isClickable) return current
+                current = current.parent
+                hops++
+            }
+            return findClickableDescendant(node, depth = 3)
+        }
+
+        fun collect(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || node.isPassword || depth > 25 || candidates.size >= 600) return
+            val text = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            if (text.isNotBlank() || desc.isNotBlank()) {
+                val actionable = resolveActionable(node)
+                // Only truly clickable targets compete: an exact-text node
+                // with no clickable ancestor/descendant can never be tapped.
+                if (actionable != null) {
+                    candidates.add(ClickTargetMatcher.Candidate(text, desc, true))
+                    actionables.add(actionable)
                 }
             }
             for (i in 0 until node.childCount) {
-                if (findAndClick(node.getChild(i))) return true
+                collect(node.getChild(i), depth + 1)
             }
-            return false
         }
 
-        return findAndClick(root)
+        collect(root, 0)
+        val best = ClickTargetMatcher.bestIndex(label, candidates)
+        if (best < 0) return false
+        val targetNode = actionables.getOrNull(best) ?: return false
+        return targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     fun scrollScreen(direction: String): Boolean {

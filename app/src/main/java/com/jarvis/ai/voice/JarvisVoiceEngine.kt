@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,7 +19,9 @@ import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.persona.MayaVoiceCandidate
 import com.jarvis.ai.persona.MayaVoiceSelector
 import com.jarvis.ai.persona.PersonaId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +48,15 @@ class JarvisVoiceEngine(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val bargeInDetector = BargeInDetector(scope)
+
+    /**
+     * Completion signal for the currently awaited utterance (persona
+     * handoff). Completed by the TTS onDone/onError callbacks, by
+     * stopSpeaking(), or by the caller's timeout -- whichever comes first.
+     * Additive only: normal speaks never touch it.
+     */
+    @Volatile
+    private var pendingSpeechCompletion: CompletableDeferred<Unit>? = null
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -160,6 +172,7 @@ class JarvisVoiceEngine(
 
                 override fun onDone(utteranceId: String?) {
                     if (utteranceId != currentUtteranceId) return
+                    pendingSpeechCompletion?.complete(Unit)
                     bargeInDetector.stop()
                     _isSpeaking.value = false
                     activeConversationUntilMs = System.currentTimeMillis() + CONVERSATION_WINDOW_MS
@@ -170,6 +183,7 @@ class JarvisVoiceEngine(
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
+                    pendingSpeechCompletion?.complete(Unit)
                     bargeInDetector.stop()
                     _isSpeaking.value = false
                     if (shouldContinueListening()) {
@@ -309,6 +323,33 @@ class JarvisVoiceEngine(
         }
     }
 
+    /**
+     * Speaks [text] in [persona]'s voice and suspends until the utterance
+     * actually finishes (TTS onDone/onError), speech is stopped/interrupted,
+     * or a generous timeout elapses -- whichever comes first. Used by the
+     * persona handoff so the outgoing persona always completes its line
+     * before the active persona flips. Synthesis/TTS settings are exactly
+     * the existing speak()/speakMaya() paths; nothing about either voice
+     * changes. If speech cannot start at all (TTS not ready, MAYA voice
+     * unavailable), no callback fires and the timeout fallback returns.
+     */
+    suspend fun speakAsPersonaAndWait(text: String, persona: PersonaId) {
+        val completion = CompletableDeferred<Unit>()
+        pendingSpeechCompletion = completion
+        try {
+            speakAsPersona(text, persona)
+            withTimeoutOrNull(speechTimeoutMs(text)) { completion.await() }
+        } finally {
+            if (pendingSpeechCompletion === completion) {
+                pendingSpeechCompletion = null
+            }
+        }
+    }
+
+    /** Rough upper bound for one utterance at normal TTS rates, with margin. */
+    private fun speechTimeoutMs(text: String): Long =
+        (3500L + text.length * 110L).coerceIn(3500L, 12_000L)
+
     private fun speakMaya(text: String) {
         val clean = text.replace(Regex("[*#`_]"), "").trim()
         if (clean.isBlank()) {
@@ -407,6 +448,7 @@ class JarvisVoiceEngine(
     }
 
     fun stopSpeaking() {
+        pendingSpeechCompletion?.complete(Unit)
         bargeInDetector.stop()
         currentUtteranceId = null
         _isSpeaking.value = false
@@ -548,6 +590,25 @@ class JarvisVoiceEngine(
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val spoken = matches?.firstOrNull()?.trim().orEmpty()
                     if (spoken.isNotBlank()) {
+                        // Media-audio guard (same single recognizer, no new
+                        // listener): while other media playback is active,
+                        // drop only recognitions the platform itself scored
+                        // very low -- likely Reel/dialogue/lyric leakage
+                        // heard through device speakers. The user's own
+                        // voice near the mic scores normally and proceeds;
+                        // when no confidence is reported the guard never
+                        // blocks (fail-open for the real user).
+                        val confidence = results
+                            ?.getFloatArray("confidence_scores")
+                            ?.firstOrNull()
+                        val mediaActive = runCatching {
+                            (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                                ?.isMusicActive == true
+                        }.getOrDefault(false)
+                        if (MediaPlaybackGuard.shouldIgnore(mediaActive, confidence)) {
+                            if (shouldContinueListening()) scheduleRestart(300L)
+                            return
+                        }
                         processRecognizedText(spoken)
                     } else if (shouldContinueListening()) {
                         scheduleRestart(300L)
@@ -592,6 +653,10 @@ class JarvisVoiceEngine(
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                // Ask the platform recognizer for confidence scores where
+                // supported; the media-playback guard uses them (when
+                // present) to drop garbled recognitions of app audio.
+                putExtra(RecognizerIntent.EXTRA_CONFIDENCE_SCORES, true)
             }
             try {
                 recognizer.startListening(intent)

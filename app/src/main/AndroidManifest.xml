@@ -4,6 +4,11 @@
 
     <!-- Network & Gemini API -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Normal (auto-granted) permissions for read-only device info and
+         the legacy radio toggles; no runtime prompt is involved. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Voice Recognition, Barge-In VAD & TTS -->
@@ -79,6 +84,31 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- Gmail OAuth redirect landing (PKCE authorization-code flow) -->
+        <activity
+            android:name=".gmail.GmailOAuthActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.JarvisAI.Transparent">
+            <intent-filter android:label="JARVIS Gmail connect">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.jarvis.ai" android:host="oauth2redirect" />
+            </intent-filter>
+        </activity>
+
+        <!-- Default Digital Assistant entry (power-button gesture):
+             transparent, routes to the existing floating service popup
+             and finishes. The full app UI must NOT open from ASSIST. -->
+        <activity
+            android:name=".assistant.AssistantEntryActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:theme="@style/Theme.JarvisAI.Transparent">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -108,6 +138,19 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- Notification access (user-granted in system Settings):
+             reads available notifications for summarization only when the
+             user enables it; nothing is ever sent automatically. -->
+        <service
+            android:name=".notifications.JarvisNotificationListenerService"
+            android:exported="false"
+            android:label="JARVIS Notification Access"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <!-- Universal Android Accessibility Operator -->
         <service

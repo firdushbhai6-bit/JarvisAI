@@ -9,10 +9,14 @@ import com.jarvis.ai.data.security.ScreenAwarenessMode
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiChatTurn
 import com.jarvis.ai.gemini.GeminiClient
+import com.jarvis.ai.gmail.GmailManager
+import com.jarvis.ai.gemini.GeminiToolCall
+import com.jarvis.ai.gemini.ToolExecutionResult
 import com.jarvis.ai.intelligence.JarvisIntelligenceEngine
 import com.jarvis.ai.gemini.JarvisUiState
 import com.jarvis.ai.persona.MemoryScope
 import com.jarvis.ai.persona.PersonaId
+import com.jarvis.ai.persona.InterAgentPolicy
 import com.jarvis.ai.persona.PersonaManager
 import com.jarvis.ai.persona.PersonaPrompts
 import com.jarvis.ai.persona.PersonaSwitchParser
@@ -20,6 +24,7 @@ import com.jarvis.ai.security.ConfirmationGate
 import com.jarvis.ai.voice.JarvisVoiceEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,7 +38,9 @@ class JarvisBrain(
     val voiceEngine: JarvisVoiceEngine,
     private val scope: CoroutineScope,
     private val personaManager: PersonaManager,
-    private val confirmationGate: ConfirmationGate = ConfirmationGate()
+    private val confirmationGate: ConfirmationGate = ConfirmationGate(),
+    /** Gmail facade for pending-mail prompt context (null in tests). */
+    private val gmailManager: GmailManager? = null
 ) {
 
     /** Pending sensitive-action confirmation (shared gate; surfaced to HUD/VM). */
@@ -49,6 +56,9 @@ class JarvisBrain(
     private var activeRequestJob: Job? = null
     @Volatile
     private var requestCancelled = false
+
+    /** True while a voice persona handoff sequence is running (dedupe). */
+    private val handoffInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
 
     init {
         ScreenContextHolder.setAwarenessMode(configStore.screenAwarenessMode)
@@ -71,6 +81,10 @@ class JarvisBrain(
     }
 
     fun cancelActiveTurn() {
+        // Any in-flight handoff is aborted with the turn; the active
+        // persona stays whoever PersonaManager currently holds (no mixed
+        // state), and the new turn is processed normally by that persona.
+        handoffInProgress.set(false)
         requestCancelled = true
         activeRequestJob?.cancel()
         activeRequestJob = null
@@ -123,6 +137,93 @@ class JarvisBrain(
         if (speakReply) {
             voiceEngine.speakAsPersona(msg, pending.persona)
         }
+    }
+
+    /**
+     * Internal inter-agent consultation: the ACTIVE persona asks the other
+     * persona for reasoning help on one subtask. Privacy by construction:
+     * the consulted persona receives only its own base prompt plus the
+     * task text (no history, no memories, no user transcript beyond what
+     * the asking persona chose to put in the task), never speaks to the
+     * user, and its reply returns here as a tool result for the active
+     * persona to verify. Loop-free: every tool inside the consultation is
+     * refused, and [InterAgentPolicy] caps consultations at one per turn.
+     * Nothing is written to the consulted persona's history or memories.
+     */
+    private suspend fun runConsultation(
+        call: GeminiToolCall,
+        askingPersona: PersonaId,
+        consultationsUsedBefore: Int
+    ): ToolExecutionResult {
+        if (!InterAgentPolicy.canConsult(consultationsUsedBefore)) {
+            return ToolExecutionResult(
+                false,
+                "Consultation already used for this request. Continue with the " +
+                    "information you have; do not consult again."
+            )
+        }
+        val other = InterAgentPolicy.otherPersona(askingPersona)
+        val task = call.args.optString("task").trim()
+        if (task.isBlank()) {
+            return ToolExecutionResult(false, "consult_other_persona requires a non-empty task.")
+        }
+        val hint = call.args.optString("context_hint").trim()
+        val otherBase = if (other == PersonaId.JARVIS) {
+            "Your name is ${configStore.assistantName}.\n" + configStore.customSystemPrompt
+        } else {
+            "Your name is ${configStore.mayaAssistantName}.\n" +
+                configStore.mayaCustomSystemPrompt.ifBlank { PersonaPrompts.MAYA_DEFAULT_BASE }
+        }
+        val system = otherBase + "\n\n" + PersonaPrompts.CONSULTATION_FRAMING
+        val userMsg = buildString {
+            append("Task from the other persona: ").append(task)
+            if (hint.isNotBlank()) {
+                append("\nShared context (only what was explicitly shared): ").append(hint)
+            }
+        }
+        val result = geminiClient.generateWithTools(
+            apiKey = configStore.geminiApiKey,
+            model = configStore.selectedModel,
+            systemInstruction = system,
+            history = emptyList(),
+            userMessage = userMsg,
+            temperature = configStore.temperature,
+            isCancelled = { requestCancelled },
+            executeTool = { blocked ->
+                ToolExecutionResult(
+                    false,
+                    "Tools are unavailable during an internal consultation. " +
+                        "Answer with text reasoning only; do not call tools. " +
+                        "(Attempted: ${blocked.name})"
+                )
+            }
+        )
+        return result.fold(
+            onSuccess = { reply ->
+                ToolExecutionResult(
+                    true,
+                    "Result from ${other.name} (internal consultation -- advice " +
+                        "only, verify it yourself before acting):\n$reply"
+                )
+            },
+            onFailure = { err ->
+                ToolExecutionResult(false, "Consultation with ${other.name} failed: ${err.message}")
+            }
+        )
+    }
+
+    /**
+     * One-shot pending Gmail context for the prompt: new-mail summaries
+     * found by the background check, surfaced once so the active persona
+     * can mention them on return, then cleared. Read-only; email content
+     * stays untrusted data and no send ever happens from this block.
+     */
+    private fun gmailPendingBlock(): String? {
+        val mgr = gmailManager ?: return null
+        val block = mgr.pendingPromptBlock()
+        if (block.isBlank()) return null
+        mgr.clearPendingSummaries()
+        return block
     }
 
     fun submitUserQuery(rawText: String, speakReply: Boolean = true) {
@@ -205,16 +306,40 @@ class JarvisBrain(
                     // speakAsPersona applies the speaking persona's TTS
                     // settings synchronously per utterance, so speaking
                     // before flipping the active persona is voice-safe.
-                    val handoff = PersonaManager.handoffLine(capturedPersona)
-                    if (speakReply) {
-                        _uiState.value = JarvisUiState.Speaking(handoff)
-                        voiceEngine.speakAsPersona(handoff, capturedPersona)
+                    val outgoing = PersonaManager.handoffLine(capturedPersona)
+                    val incoming = PersonaManager.incomingLine(switch.target)
+                    if (!handoffInProgress.compareAndSet(false, true)) {
+                        // Duplicate switch request while a handoff is
+                        // already running: ignore safely -- overlapping
+                        // speeches / double flips must never happen.
+                        return@launch
                     }
-                    personaManager.switchTo(switch.target)
-                    _lastResponse.value = handoff
-                    if (!speakReply) {
-                        _uiState.value = JarvisUiState.Idle
-                        voiceEngine.resumeListeningAfterTurn()
+                    try {
+                        if (speakReply) {
+                            // 1) Outgoing persona speaks its line to
+                            //    COMPLETION in its own voice (TTS callback;
+                            //    timeout fallback inside the voice engine).
+                            _uiState.value = JarvisUiState.Speaking(outgoing)
+                            voiceEngine.speakAsPersonaAndWait(outgoing, capturedPersona)
+                            // 2) Short natural pause before the flip.
+                            delay(PersonaManager.HANDOFF_DELAY_MS)
+                        }
+                        // 3) Flip the single active persona (shared mic /
+                        //    recognizer pipeline is never restarted).
+                        personaManager.switchTo(switch.target)
+                        _lastResponse.value = incoming
+                        if (speakReply) {
+                            // 4) Incoming persona announces itself in its
+                            //    own voice; subsequent commands are handled
+                            //    by the new active persona.
+                            _uiState.value = JarvisUiState.Speaking(incoming)
+                            voiceEngine.speakAsPersona(incoming, switch.target)
+                        } else {
+                            _uiState.value = JarvisUiState.Idle
+                            voiceEngine.resumeListeningAfterTurn()
+                        }
+                    } finally {
+                        handoffInProgress.set(false)
                     }
                     return@launch
                 }
@@ -277,8 +402,10 @@ class JarvisBrain(
                     appendLine("REMINDERS AND ALARMS: When the user asks to set a reminder or alarm, first call get_current_time to obtain the device-local date, time and timezone. Resolve relative dates and times against that result, convert the intended instant to Unix epoch milliseconds, and call schedule_reminder or schedule_alarm. Never guess an ambiguous date or time; ask one concise clarification. Never schedule a time in the past. For listing or cancellation, use list_scheduled_items or cancel_scheduled_item. Report whether scheduling is exact or approximate exactly as the tool reports.")
                     appendLine(langPref)
                     appendLine(UNTRUSTED_DATA_SAFETY_BLOCK)
+                    appendLine(PersonaPrompts.REASONING_AND_PLANNING_SUFFIX)
                     appendLine("WhatsApp: use find_contact first, then send_whatsapp_message only for an explicit user request. Sensitive actions (calls, messages, Termux commands, file writes) are paused by the app for the user's explicit confirmation before they execute — never claim such an action completed unless its tool result confirms success.")
                     if (memoryBlock.isNotBlank()) appendLine(memoryBlock)
+                    gmailPendingBlock()?.let { appendLine(it) }
                     if (screenBlock.isNotBlank()) appendLine(screenBlock)
                 }
             } else {
@@ -293,7 +420,9 @@ class JarvisBrain(
                     appendLine(PersonaPrompts.MAYA_OPERATIONAL_SUFFIX)
                     appendLine(langPref)
                     appendLine(UNTRUSTED_DATA_SAFETY_BLOCK)
+                    appendLine(PersonaPrompts.REASONING_AND_PLANNING_SUFFIX)
                     if (memoryBlock.isNotBlank()) appendLine(memoryBlock)
+                    gmailPendingBlock()?.let { appendLine(it) }
                     if (screenBlock.isNotBlank()) appendLine(screenBlock)
                 }
             }
@@ -313,6 +442,8 @@ class JarvisBrain(
                 ScreenContextHolder.latestScreenshotBase64.value
             } else null
 
+            var consultationsUsed = 0
+
             val gateAnnouncement =
                 java.util.concurrent.atomic.AtomicReference<String?>(null)
 
@@ -331,7 +462,13 @@ class JarvisBrain(
                     }
                 },
                 executeTool = { toolCall ->
-                    val res = actionEngine.execute(toolCall, userCommandText = text)
+                    val res = if (toolCall.name == InterAgentPolicy.CONSULT_TOOL) {
+                        val usedBefore = consultationsUsed
+                        consultationsUsed++
+                        runConsultation(toolCall, persona, usedBefore)
+                    } else {
+                        actionEngine.execute(toolCall, userCommandText = text)
+                    }
                     if (res.data?.get("requiresConfirmation") == true) {
                         (res.data["confirmationAnnouncement"] as? String)?.let {
                             gateAnnouncement.set(it)

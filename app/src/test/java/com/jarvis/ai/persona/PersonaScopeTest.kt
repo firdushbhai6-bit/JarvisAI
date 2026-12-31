@@ -44,15 +44,30 @@ class PersonaScopeTest {
 
     @Test
     fun `handoff lines are exact per outgoing persona`() {
-        // Pure voice switch: the OUTGOING persona speaks its own line.
-        // JARVIS: masculine form. MAYA: feminine form + her address "बाबू".
+        // Pure voice switch, step 1: the OUTGOING persona speaks its own
+        // line to completion before the active persona flips.
+        // JARVIS: masculine form. MAYA: feminine form.
         assertEquals(
-            "ठीक है, मैं माया को भेज रहा हूँ।",
+            "ठीक है, मैं जा रहा हूँ, MAYA को भेज रहा हूँ।",
             PersonaManager.handoffLine(PersonaId.JARVIS)
         )
         assertEquals(
-            "ठीक है बाबू, मैं जार्विस को भेज रही हूँ।",
+            "ठीक है, मैं जा रही हूँ, JARVIS को भेज रही हूँ।",
             PersonaManager.handoffLine(PersonaId.MAYA)
+        )
+    }
+
+    @Test
+    fun `incoming announcement lines are exact per new persona`() {
+        // Pure voice switch, step 2: after the flip, the INCOMING persona
+        // announces itself in its own voice.
+        assertEquals(
+            "MAYA आ गई है।",
+            PersonaManager.incomingLine(PersonaId.MAYA)
+        )
+        assertEquals(
+            "JARVIS आ गया है।",
+            PersonaManager.incomingLine(PersonaId.JARVIS)
         )
     }
 }
