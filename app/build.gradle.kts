@@ -120,6 +120,8 @@ dependencies {
     implementation("org.jsoup:jsoup:1.18.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+
     // Unit Testing
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

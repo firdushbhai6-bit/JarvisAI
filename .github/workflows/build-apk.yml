@@ -32,6 +32,14 @@ jobs:
           echo "code=$((1000 + $GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
           echo "name=2.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
 
+      - name: Download and Verify Sherpa ONNX Android AAR
+        run: |
+          mkdir -p app/libs
+          curl -fL --retry 3 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar \
+            -o app/libs/sherpa-onnx-2.0.4.aar
+          echo "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc  app/libs/sherpa-onnx-2.0.4.aar" | sha256sum -c -
+
       - name: Run Unit Tests
         run: gradle testDebugUnitTest --no-daemon
 
