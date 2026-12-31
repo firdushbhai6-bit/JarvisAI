@@ -22,7 +22,7 @@ class GmailClient(
     private val http: OkHttpClient = OkHttpClient()
 ) {
 
-    private suspend fun <T> io(block: () -> Result<T>): Result<T> =
+    private suspend fun <T> io(block: () -> T): Result<T> =
         withContext(Dispatchers.IO) { runCatching(block) }
 
     private fun authed(token: String, url: String): Request.Builder =
