@@ -88,13 +88,15 @@ class UrlSafetyTest {
 
     @Test
     fun `safe dns rejects private resolutions`() {
-        val dns = UrlSafety.SafeDns(delegate = okhttp3.Dns { host ->
-            if (host == "rebind.example") {
-                listOf(InetAddress.getByName("10.9.9.9"))
-            } else {
-                listOf(InetAddress.getByName("93.184.216.34"))
-            }
-        })
+        val fakeDelegate = object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<InetAddress> =
+                if (hostname == "rebind.example") {
+                    listOf(InetAddress.getByName("10.9.9.9"))
+                } else {
+                    listOf(InetAddress.getByName("93.184.216.34"))
+                }
+        }
+        val dns = UrlSafety.SafeDns(delegate = fakeDelegate)
         assertEquals(1, dns.lookup("good.example").size)
         var threw = false
         try {
