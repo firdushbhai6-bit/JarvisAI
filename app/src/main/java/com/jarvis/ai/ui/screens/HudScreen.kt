@@ -100,14 +100,26 @@ fun HudScreen(vm: JarvisViewModel) {
     val avatarState = avatarStateFor(isListening, isSpeaking, uiState)
 
     // DAO feed is newest-first (fixes the v1 oldest-200 freeze); display oldest -> newest.
-    val displayMessages = messages.reversed()
-    val lastTool = displayMessages.lastOrNull { it.role == "tool" }
+    // Remembered: messages is the full unbounded history and this body
+    // recomposes on every partial-transcript tick; reversing/scanning the
+    // whole list per recomposition caused visible open/scroll lag.
+    val displayMessages = remember(messages) { messages.reversed() }
+    val lastTool = remember(displayMessages) { displayMessages.lastOrNull { it.role == "tool" } }
 
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    var prevMessageCount by remember { mutableStateOf(0) }
     LaunchedEffect(messages.size) {
+        val prev = prevMessageCount
+        prevMessageCount = messages.size
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+            // Initial load / persona switch: jump instantly. Animating
+            // across a long history on open caused visible lag/jank.
+            if (prev == 0 || kotlin.math.abs(messages.size - prev) > 3) {
+                listState.scrollToItem(messages.size - 1)
+            } else {
+                listState.animateScrollToItem(messages.size - 1)
+            }
         }
     }
 

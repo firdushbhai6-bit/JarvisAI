@@ -90,6 +90,9 @@ class JarvisVoiceEngine(
     @Volatile
     private var activeConversationUntilMs: Long = 0L
 
+    @Volatile
+    private var lastIntentionalStopMs: Long = 0L
+
     private val restartRunnable = Runnable {
         if (shouldContinueListening() && !_isSpeaking.value && !_isListening.value) {
             startListening()
@@ -505,7 +508,19 @@ class JarvisVoiceEngine(
                             }
                         }
                         SpeechRecognizer.ERROR_CLIENT -> {
-                            // Intentional stop/cancel
+                            // Recognizer died without a tagged reason. Restart
+                            // only if continuous listening is wanted and this
+                            // was not our own intentional stop (stopListening
+                            // destroys the recognizer; its ERROR_CLIENT must
+                            // not resurrect listening after Stop/Mute).
+                            if (shouldRestartOnClientError(
+                                    continueListening = shouldContinueListening(),
+                                    isSpeaking = _isSpeaking.value,
+                                    msSinceIntentionalStop = System.currentTimeMillis() - lastIntentionalStopMs
+                                )
+                            ) {
+                                scheduleRestart(600L)
+                            }
                         }
                         12, 13 -> {
                             // ERROR_LANGUAGE_NOT_SUPPORTED / _UNAVAILABLE: this
@@ -597,6 +612,7 @@ class JarvisVoiceEngine(
     }
 
     fun stopListening() {
+        lastIntentionalStopMs = System.currentTimeMillis()
         mainHandler.post {
             mainHandler.removeCallbacks(restartRunnable)
             _isListening.value = false
@@ -684,7 +700,12 @@ class JarvisVoiceEngine(
     }
 
     companion object {
-        const val CONVERSATION_WINDOW_MS = 30_000L
+        // Background standby discards nameless follow-ups once this window
+        // expires (name-addressed speech always passes). 30s was too short
+        // for natural conversation -- especially MAYA's -- so speech in
+        // other apps silently never reached the brain. 90s keeps the
+        // ambient-speech privacy gate while covering normal reply pauses.
+        const val CONVERSATION_WINDOW_MS = 90_000L
 
         /**
          * Effective recognition language for an intent. Hindi-first by
@@ -712,6 +733,19 @@ class JarvisVoiceEngine(
             sdkInt >= 31 &&
             onDeviceAvailable &&
             effectiveRecognitionLanguage(preferredLanguage).startsWith("en")
+
+        /**
+         * ERROR_CLIENT is ambiguous (our own destroy() echoes it, but a real
+         * recognizer death looks the same). Restart only when continuous
+         * listening is on, nothing is speaking, and the last intentional
+         * stop was >1.5s ago (own-destroy echoes arrive asynchronously,
+         * well within that window).
+         */
+        fun shouldRestartOnClientError(
+            continueListening: Boolean,
+            isSpeaking: Boolean,
+            msSinceIntentionalStop: Long
+        ): Boolean = continueListening && !isSpeaking && msSinceIntentionalStop > 1500L
 
         fun isEmergencyStopPhrase(text: String): Boolean {
             val lower = text.lowercase(Locale.ROOT).trim().trimEnd('.', '!', '?')

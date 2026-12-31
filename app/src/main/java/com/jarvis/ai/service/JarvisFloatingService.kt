@@ -48,6 +48,11 @@ class JarvisFloatingService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var brainObserverJob: Job? = null
+    private var personaObserverJob: Job? = null
+    private var lastNotifiedStatus: String? = null
+    private var lastShownStatus: String? = null
+    private var lastShownResponse: String? = null
+    private var lastMicLabel: String? = null
     private lateinit var windowManager: WindowManager
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -328,6 +333,7 @@ class JarvisFloatingService : Service() {
         brainObserverJob?.cancel()
         val app = application as JarvisApplication
         brainObserverJob = serviceScope.launch {
+            var lastListeningTrueMs = 0L
             combine(
                 app.brain.uiState,
                 app.voiceEngine.isListening,
@@ -335,25 +341,51 @@ class JarvisFloatingService : Service() {
                 ScreenContextHolder.awarenessMode,
                 app.brain.lastResponse
             ) { state, listening, speaking, screenMode, lastResp ->
+                val nowMs = System.currentTimeMillis()
+                if (listening) lastListeningTrueMs = nowMs
+                // Recognizer session restarts leave ~0.3-1.2s gaps where
+                // isListening is false; without hysteresis the bubble ring
+                // and notification flickered Listening/Standby every cycle.
+                // 2s of grace covers the restart delays; speaking still wins.
+                val effListening = listening || (nowMs - lastListeningTrueMs < 2000L)
                 val stateLabel = when {
-                    listening -> "Listening..."
                     speaking -> "Speaking (Speak to interrupt)"
+                    effListening -> "Listening..."
                     state is JarvisUiState.Thinking -> state.status
                     state is JarvisUiState.Error -> "Error"
                     else -> "Standby"
                 }
                 val screenBadge = if (screenMode != ScreenAwarenessMode.OFF) " • Screen: ${screenMode.label}" else ""
-                Triple(stateLabel + screenBadge, lastResp, listening || speaking)
+                Triple(stateLabel + screenBadge, lastResp, effListening || speaking)
             }.collect { (status, resp, active) ->
-                statusText?.text = status
-                responseText?.text = resp
-                micButton?.text = if (app.voiceEngine.isBackgroundLoopActive.value || app.voiceEngine.isListening.value) "Mute" else "Listen"
+                // combine re-emits on every underlying flow change; only
+                // touch views / the notification when rendering changes.
+                if (status != lastShownStatus) {
+                    statusText?.text = status
+                    lastShownStatus = status
+                }
+                if (resp != lastShownResponse) {
+                    responseText?.text = resp
+                    lastShownResponse = resp
+                }
+                val micLabel = if (app.voiceEngine.isBackgroundLoopActive.value || app.voiceEngine.isListening.value) "Mute" else "Listen"
+                if (micLabel != lastMicLabel) {
+                    micButton?.text = micLabel
+                    lastMicLabel = micLabel
+                }
                 bubbleLabel?.setActive(active)
-                updateNotification(status)
+                if (status != lastNotifiedStatus) {
+                    lastNotifiedStatus = status
+                    updateNotification(status)
+                }
             }
         }
         // Floating bubble accent follows the active persona (cyan JARVIS / rose MAYA).
-        serviceScope.launch {
+        // Cancel the previous collector first: observeBrainState runs on
+        // every service (re)start, and stacking these collectors leaked
+        // jobs that multiplied title/notification updates.
+        personaObserverJob?.cancel()
+        personaObserverJob = serviceScope.launch {
             app.personaManager.activePersona.collect { persona ->
                 bubbleLabel?.setPersonaAccent(persona == com.jarvis.ai.persona.PersonaId.MAYA)
                 panelTitle?.text = "${persona.displayName} OPERATOR HUD"
@@ -439,6 +471,18 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
     private var accentHalo = Color.argb(75, 0, 229, 255)
     private var accentHaloMid = Color.argb(35, 0, 100, 255)
 
+    // Reusable paints/shaders: allocating Paints, RectFs and RadialGradients
+    // on every frame caused GC churn and visible bubble stutter.
+    private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val petalBounds = RectF()
+    private var jarvisHaloShader: RadialGradient? = null
+    private var mayaHaloShader: RadialGradient? = null
+    private var mayaOrbShader: RadialGradient? = null
+    private var jarvisCoreShader: RadialGradient? = null
+    private var shaderW = 0
+    private var shaderH = 0
+
     fun setActive(value: Boolean) {
         if (active != value) {
             active = value
@@ -463,6 +507,10 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
             accentHalo = Color.argb(75, 0, 229, 255)
             accentHaloMid = Color.argb(35, 0, 100, 255)
         }
+        jarvisHaloShader = null
+        mayaHaloShader = null
+        mayaOrbShader = null
+        jarvisCoreShader = null
         invalidate()
     }
 
@@ -482,14 +530,17 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
         val violet = Color.rgb(186, 104, 255)
         val activeBoost = if (active) 1.12f else 1.0f
 
-        // Halo
-        canvas.drawCircle(cx, cy, r * activeBoost, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
+        // Halo (cached shader; rebuilt only on size/accent change)
+        if (mayaHaloShader == null || shaderW != width || shaderH != height) {
+            mayaHaloShader = RadialGradient(
                 cx, cy, r,
                 intArrayOf(accentHalo, accentHaloMid, Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP
             )
-        })
+            shaderW = width; shaderH = height
+        }
+        haloPaint.shader = mayaHaloShader
+        canvas.drawCircle(cx, cy, r * activeBoost, haloPaint)
 
         // Dark shell
         paint.shader = null
@@ -504,15 +555,13 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
         paint.color = rose
         val petalRot = (time % 16000L) * 0.0225f
         for (i in 0 until 6) {
-            val rect = android.graphics.RectF(
-                cx - r * 0.80f, cy - r * 0.80f, cx + r * 0.80f, cy + r * 0.80f
-            )
-            canvas.drawArc(rect, petalRot + i * 60f + 10f, 38f, false, paint)
+            petalBounds.set(cx - r * 0.80f, cy - r * 0.80f, cx + r * 0.80f, cy + r * 0.80f)
+            canvas.drawArc(petalBounds, petalRot + i * 60f + 10f, 38f, false, paint)
         }
 
         // Tilted orbital rings
-        val ringPaint = Paint(paint)
         ringPaint.style = Paint.Style.STROKE
+        ringPaint.strokeCap = Paint.Cap.ROUND
         ringPaint.strokeWidth = r * 0.045f
         val tilts = floatArrayOf(-32f, 28f, 82f)
         for (idx in tilts.indices) {
@@ -528,22 +577,26 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
 
         // Central orb
         paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(
-            cx - r * 0.12f, cy - r * 0.12f, r * 0.44f,
-            intArrayOf(
-                Color.WHITE,
-                rose,
-                violet,
-                Color.rgb(40, 6, 42)
-            ),
-            null, Shader.TileMode.CLAMP
-        )
+        if (mayaOrbShader == null || shaderW != width || shaderH != height) {
+            mayaOrbShader = RadialGradient(
+                cx - r * 0.12f, cy - r * 0.12f, r * 0.44f,
+                intArrayOf(
+                    Color.WHITE,
+                    rose,
+                    violet,
+                    Color.rgb(40, 6, 42)
+                ),
+                null, Shader.TileMode.CLAMP
+            )
+            shaderW = width; shaderH = height
+        }
+        paint.shader = mayaOrbShader
         canvas.drawCircle(cx, cy, r * 0.30f * activeBoost, paint)
         paint.shader = null
         paint.color = Color.WHITE
         canvas.drawCircle(cx, cy, r * 0.06f, paint)
 
-        postInvalidateDelayed(33L)
+        postInvalidateDelayed(50L)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -560,8 +613,8 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
         val r = minOf(w, h) * 0.46f
         val time = android.os.SystemClock.uptimeMillis()
 
-        canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
+        if (jarvisHaloShader == null || shaderW != width || shaderH != height) {
+            jarvisHaloShader = RadialGradient(
                 cx, cy, r,
                 intArrayOf(
                     accentHalo,
@@ -571,7 +624,10 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
                 null,
                 Shader.TileMode.CLAMP
             )
-        })
+            shaderW = width; shaderH = height
+        }
+        haloPaint.shader = jarvisHaloShader
+        canvas.drawCircle(cx, cy, r, haloPaint)
 
         // Dark metallic outer shell
         paint.shader = null
@@ -630,17 +686,21 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
 
         // Bright electric-blue energy core
         paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(
-            cx - r * 0.12f, cy - r * 0.12f, r * 0.48f,
-            intArrayOf(
-                Color.WHITE,
-                accentMain,
-                accentGlowEnd,
-                Color.rgb(0, 45, 115)
-            ),
-            null,
-            Shader.TileMode.CLAMP
-        )
+        if (jarvisCoreShader == null || shaderW != width || shaderH != height) {
+            jarvisCoreShader = RadialGradient(
+                cx - r * 0.12f, cy - r * 0.12f, r * 0.48f,
+                intArrayOf(
+                    Color.WHITE,
+                    accentMain,
+                    accentGlowEnd,
+                    Color.rgb(0, 45, 115)
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            shaderW = width; shaderH = height
+        }
+        paint.shader = jarvisCoreShader
         canvas.drawCircle(cx, cy, r * 0.34f, paint)
         paint.shader = null
 
@@ -649,6 +709,6 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
         canvas.drawCircle(cx, cy, r * 0.075f, paint)
 
         // Gentle continuous animation
-        postInvalidateDelayed(33L)
+        postInvalidateDelayed(50L)
     }
 }
