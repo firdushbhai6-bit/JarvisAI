@@ -18,7 +18,9 @@ import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.persona.MayaVoiceCandidate
 import com.jarvis.ai.persona.MayaVoiceSelector
 import com.jarvis.ai.persona.PersonaId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +47,15 @@ class JarvisVoiceEngine(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val bargeInDetector = BargeInDetector(scope)
+
+    /**
+     * Completion signal for the currently awaited utterance (persona
+     * handoff). Completed by the TTS onDone/onError callbacks, by
+     * stopSpeaking(), or by the caller's timeout -- whichever comes first.
+     * Additive only: normal speaks never touch it.
+     */
+    @Volatile
+    private var pendingSpeechCompletion: CompletableDeferred<Unit>? = null
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -160,6 +171,7 @@ class JarvisVoiceEngine(
 
                 override fun onDone(utteranceId: String?) {
                     if (utteranceId != currentUtteranceId) return
+                    pendingSpeechCompletion?.complete(Unit)
                     bargeInDetector.stop()
                     _isSpeaking.value = false
                     activeConversationUntilMs = System.currentTimeMillis() + CONVERSATION_WINDOW_MS
@@ -170,6 +182,7 @@ class JarvisVoiceEngine(
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
+                    pendingSpeechCompletion?.complete(Unit)
                     bargeInDetector.stop()
                     _isSpeaking.value = false
                     if (shouldContinueListening()) {
@@ -309,6 +322,33 @@ class JarvisVoiceEngine(
         }
     }
 
+    /**
+     * Speaks [text] in [persona]'s voice and suspends until the utterance
+     * actually finishes (TTS onDone/onError), speech is stopped/interrupted,
+     * or a generous timeout elapses -- whichever comes first. Used by the
+     * persona handoff so the outgoing persona always completes its line
+     * before the active persona flips. Synthesis/TTS settings are exactly
+     * the existing speak()/speakMaya() paths; nothing about either voice
+     * changes. If speech cannot start at all (TTS not ready, MAYA voice
+     * unavailable), no callback fires and the timeout fallback returns.
+     */
+    suspend fun speakAsPersonaAndWait(text: String, persona: PersonaId) {
+        val completion = CompletableDeferred<Unit>()
+        pendingSpeechCompletion = completion
+        try {
+            speakAsPersona(text, persona)
+            withTimeoutOrNull(speechTimeoutMs(text)) { completion.await() }
+        } finally {
+            if (pendingSpeechCompletion === completion) {
+                pendingSpeechCompletion = null
+            }
+        }
+    }
+
+    /** Rough upper bound for one utterance at normal TTS rates, with margin. */
+    private fun speechTimeoutMs(text: String): Long =
+        (3500L + text.length * 110L).coerceIn(3500L, 12_000L)
+
     private fun speakMaya(text: String) {
         val clean = text.replace(Regex("[*#`_]"), "").trim()
         if (clean.isBlank()) {
@@ -407,6 +447,7 @@ class JarvisVoiceEngine(
     }
 
     fun stopSpeaking() {
+        pendingSpeechCompletion?.complete(Unit)
         bargeInDetector.stop()
         currentUtteranceId = null
         _isSpeaking.value = false

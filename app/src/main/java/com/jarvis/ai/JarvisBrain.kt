@@ -20,6 +20,7 @@ import com.jarvis.ai.security.ConfirmationGate
 import com.jarvis.ai.voice.JarvisVoiceEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +51,9 @@ class JarvisBrain(
     @Volatile
     private var requestCancelled = false
 
+    /** True while a voice persona handoff sequence is running (dedupe). */
+    private val handoffInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+
     init {
         ScreenContextHolder.setAwarenessMode(configStore.screenAwarenessMode)
 
@@ -71,6 +75,10 @@ class JarvisBrain(
     }
 
     fun cancelActiveTurn() {
+        // Any in-flight handoff is aborted with the turn; the active
+        // persona stays whoever PersonaManager currently holds (no mixed
+        // state), and the new turn is processed normally by that persona.
+        handoffInProgress.set(false)
         requestCancelled = true
         activeRequestJob?.cancel()
         activeRequestJob = null
@@ -205,16 +213,40 @@ class JarvisBrain(
                     // speakAsPersona applies the speaking persona's TTS
                     // settings synchronously per utterance, so speaking
                     // before flipping the active persona is voice-safe.
-                    val handoff = PersonaManager.handoffLine(capturedPersona)
-                    if (speakReply) {
-                        _uiState.value = JarvisUiState.Speaking(handoff)
-                        voiceEngine.speakAsPersona(handoff, capturedPersona)
+                    val outgoing = PersonaManager.handoffLine(capturedPersona)
+                    val incoming = PersonaManager.incomingLine(switch.target)
+                    if (!handoffInProgress.compareAndSet(false, true)) {
+                        // Duplicate switch request while a handoff is
+                        // already running: ignore safely -- overlapping
+                        // speeches / double flips must never happen.
+                        return@launch
                     }
-                    personaManager.switchTo(switch.target)
-                    _lastResponse.value = handoff
-                    if (!speakReply) {
-                        _uiState.value = JarvisUiState.Idle
-                        voiceEngine.resumeListeningAfterTurn()
+                    try {
+                        if (speakReply) {
+                            // 1) Outgoing persona speaks its line to
+                            //    COMPLETION in its own voice (TTS callback;
+                            //    timeout fallback inside the voice engine).
+                            _uiState.value = JarvisUiState.Speaking(outgoing)
+                            voiceEngine.speakAsPersonaAndWait(outgoing, capturedPersona)
+                            // 2) Short natural pause before the flip.
+                            delay(PersonaManager.HANDOFF_DELAY_MS)
+                        }
+                        // 3) Flip the single active persona (shared mic /
+                        //    recognizer pipeline is never restarted).
+                        personaManager.switchTo(switch.target)
+                        _lastResponse.value = incoming
+                        if (speakReply) {
+                            // 4) Incoming persona announces itself in its
+                            //    own voice; subsequent commands are handled
+                            //    by the new active persona.
+                            _uiState.value = JarvisUiState.Speaking(incoming)
+                            voiceEngine.speakAsPersona(incoming, switch.target)
+                        } else {
+                            _uiState.value = JarvisUiState.Idle
+                            voiceEngine.resumeListeningAfterTurn()
+                        }
+                    } finally {
+                        handoffInProgress.set(false)
                     }
                     return@launch
                 }
