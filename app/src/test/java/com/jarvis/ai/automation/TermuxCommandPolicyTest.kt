@@ -182,4 +182,81 @@ class TermuxCommandPolicyTest {
         needsConfirmation("rsync -a --delete src/ dst/")
     }
 
+
+    // ---- Round 3 (P1-1): default-allow long tail ----
+
+    @Test
+    fun `compressors that delete originals require confirmation`() {
+        needsConfirmation("gzip notes.txt")            // replaces file, deletes original
+        needsConfirmation("gzip -d notes.txt.gz")
+        needsConfirmation("bzip2 notes.txt")
+        needsConfirmation("xz notes.txt")
+        // Stdout-only decompressors stay friction-free:
+        allowed("zcat notes.txt.gz")
+        allowed("bzcat notes.txt.bz2")
+        allowed("xzcat notes.txt.xz")
+    }
+
+    @Test
+    fun `find file-writing actions require confirmation`() {
+        needsConfirmation("find . -fprintf out.txt %p")
+        needsConfirmation("find . -fls out.txt")
+        allowed("find . -name '*.kt'")
+        rejected("find . -delete") // existing outright rejection preserved
+    }
+
+    @Test
+    fun `network file-transfer and shell tools require confirmation`() {
+        needsConfirmation("scp notes.txt remote:/tmp/")
+        needsConfirmation("ssh user@examplehost")
+        needsConfirmation("sftp user@examplehost")
+    }
+
+    @Test
+    fun `environment disclosure commands require confirmation`() {
+        needsConfirmation("printenv")
+        needsConfirmation("export FOO=bar")
+        needsConfirmation("set")
+        needsConfirmation("declare -x")
+    }
+
+    @Test
+    fun `unlisted interpreters are gated by name and by default posture`() {
+        needsConfirmation("tclsh script.tcl")
+        needsConfirmation("bun run dev")
+        needsConfirmation("wish script.tcl")
+        needsConfirmation("expect script.exp")
+        // Not named anywhere: the fail-closed default must still gate it.
+        needsConfirmation("guile script.scm")
+    }
+
+    @Test
+    fun `android mutation and input-injection tools require confirmation`() {
+        needsConfirmation("settings put global airplane_mode_on 1")
+        needsConfirmation("pm uninstall com.example.app")
+        needsConfirmation("am start -a android.intent.action.VIEW")
+        needsConfirmation("input tap 100 200")
+        needsConfirmation("cmd clipboard set -t text hello")
+    }
+
+    @Test
+    fun `unknown executables are gated not silently allowed`() {
+        needsConfirmation("frobnicate --fast")
+        needsConfirmation("history")
+        needsConfirmation("getprop ro.product.model")
+        needsConfirmation("logcat -d")
+    }
+
+    @Test
+    fun `explicitly approved safe commands still run without confirmation`() {
+        allowed("wc -l notes.txt")
+        allowed("sort notes.txt")
+        allowed("printf hi")
+        allowed("uname -a")
+        allowed("true")
+        allowed("test -f notes.txt")
+        allowed("tail -5 app.log")
+        allowed("sha256sum notes.txt")
+    }
+
 }

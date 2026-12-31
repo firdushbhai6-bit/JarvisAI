@@ -12,7 +12,10 @@ package com.jarvis.ai.automation
  *  - destructive executables are rejected outright, never executed;
  *  - sensitive executables (interpreters, installers, kill, mv, git
  *    mutations…) require the P0-1 ConfirmationGate;
- *  - read-only everyday commands (ls/cat/echo/pwd/df…) run without friction.
+ *  - read-only everyday commands run without friction ONLY via the explicit
+ *    SAFE_READONLY allowlist; every other bare executable (unknown tools,
+ *    unlisted interpreters, network/Android utilities) is confirmation-gated
+ *    by default (Round 3 fail-closed posture).
  *
  * Quoting is honored: `echo "a; rm x"` is a literal argument, not chaining.
  * Commands that cannot be lexed reliably (unterminated quotes, control
@@ -67,7 +70,35 @@ object TermuxCommandPolicy {
         "awk", "gawk", "mawk", "nawk",
         "make", "gmake", "cmake", "ninja", "gradle", "mvn", "ant", "bazel",
         "cp", "rsync",
-        "tar", "unzip", "gunzip", "7z", "7za"
+        "tar", "unzip", "gunzip", "7z", "7za",
+        // Round 3 (P1-1): compressors delete originals; scp/ssh move data and
+        // open connections; env dumpers disclose variables (the $-expansion
+        // route is closed, these are the builtin route); remaining
+        // interpreters execute scripts; Android tooling mutates device state
+        // or injects input outside the confirmation-fingerprinted tools.
+        "gzip", "bzip2", "xz",
+        "scp", "ssh", "sftp",
+        "printenv", "export", "set", "declare",
+        "tclsh", "bun", "wish", "expect",
+        "pm", "am", "settings", "cmd", "input"
+    )
+
+    /**
+     * Round 3: the ONLY bare executables allowed to run without confirmation.
+     * Stdout-only/read-only utilities with no file-mutation, network, env or
+     * code-execution capability. find/sed appear here but only *after* their
+     * mutating forms have been rejected/gated above. Everything else —
+     * including unlisted interpreters — falls to the fail-closed default.
+     */
+    private val SAFE_READONLY = setOf(
+        "ls", "pwd", "df", "du", "echo", "printf", "cat", "head", "tail",
+        "grep", "egrep", "fgrep", "find", "sed",
+        "whoami", "id", "date", "hostname", "uname", "arch", "uptime", "free", "ps",
+        "wc", "stat", "file", "readlink", "realpath", "basename", "dirname",
+        "true", "false", "test", "[", "seq", "sleep", "tty", "which", "type",
+        "sort", "uniq", "cut", "tr", "rev", "tac", "nl", "fold", "comm", "cmp", "diff",
+        "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum", "sum",
+        "hexdump", "xxd", "od", "strings", "base64", "zcat", "bzcat", "xzcat"
     )
 
     /** git subcommands that do not mutate working tree/history/remote. */
@@ -120,6 +151,10 @@ object TermuxCommandPolicy {
         if (executable == "find" && tokens.any { it == "-delete" || it == "-exec" || it == "-execdir" || it == "-ok" || it == "-okdir" }) {
             return Verdict.Rejected("find with -delete/-exec is blocked as destructive/indirect execution.")
         }
+        // Round 3: find can also WRITE files via -fprintf/-fls redirection.
+        if (executable == "find" && tokens.any { it == "-fprintf" || it == "-fls" }) {
+            return Verdict.RequiresConfirmation("find -fprintf/-fls writes output to a file, which can overwrite data.")
+        }
         // sed -i writes files in place; also catch --in-place, clustered
         // short flags containing i (e.g. -ni), and w/e script commands
         // (write-to-file / execute-shell) which hide inside the script arg.
@@ -154,12 +189,18 @@ object TermuxCommandPolicy {
             return Verdict.RequiresConfirmation("'$executable' can modify state or execute code.")
         }
 
-        // Path-qualified unknown executables (./script, ~/bin/x, /abs/path): code execution.
+        // Path-qualified executables (./script, ~/bin/x, /abs/path): code execution.
         if (executablePath.contains('/')) {
             return Verdict.RequiresConfirmation("Running '$executablePath' executes a local program.")
         }
 
-        return Verdict.Allowed
+        // Round 3 fail-closed default: unrecognized bare executables never
+        // run unrestricted. Only SAFE_READONLY commands execute directly.
+        if (executable in SAFE_READONLY) return Verdict.Allowed
+        return Verdict.RequiresConfirmation(
+            "Unknown command '$executable' requires confirmation before execution " +
+                "(only explicitly approved read-only commands run automatically)."
+        )
     }
 
     /**
