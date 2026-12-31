@@ -322,7 +322,13 @@ class ConfirmationGate(
             }
             if (call.name == "write_termux_file") return GateDecision.SPOKEN_CONFIRM
             if (!requiresConfirmation(call)) return GateDecision.DIRECT
-            return if (userCommandAuthorizes(call, userCommandText)) {
+            return if (userCommandAuthorizes(call, userCommandText) ||
+                isExplicitCommandTurn(userCommandText)
+            ) {
+                // The user's own utterance is an explicit command turn (or
+                // names this exact target): the command itself authorizes
+                // ordinary actions -- no confirmation round-trip. Financial
+                // and destructive-Termux classifications above still win.
                 GateDecision.DIRECT
             } else {
                 GateDecision.SPOKEN_CONFIRM
@@ -336,6 +342,7 @@ class ConfirmationGate(
                 .filter { it.isNotBlank() }
 
         private val SYNONYM_GROUPS: List<Set<String>> = listOf(
+            setOf("search", "सर्च", "खोजो", "खोज"),
             setOf("install", "download", "get", "इंस्टॉल", "डाउनलोड", "प्राप्त"),
             setOf("send", "भेजो", "भेजें", "भेज"),
             setOf("open", "play", "खोलो", "खोलें", "चलाओ", "चलाएं", "बजाओ", "खोल"),
@@ -390,6 +397,37 @@ class ConfirmationGate(
                 }
                 else -> false
             }
+        }
+
+        private val COMMAND_VERBS: Set<String> = setOf(
+            // Hindi / Hinglish imperatives
+            "खोलो", "खोल", "चलाओ", "चला", "बजाओ", "बजा", "भेजो", "भेज", "सर्च", "खोजो", "खोज",
+            "क्लिक", "टैप", "डाउनलोड", "कॉल", "लगाओ", "बढ़ाओ", "घटाओ", "करो", "कर", "दिखाओ",
+            "सुनाओ", "जाओ", "भेजिए", "खोलिए", "चलाइए", "उठाओ", "डालो", "लाओ", "बंद", "चालू",
+            // English imperatives
+            "open", "play", "search", "send", "click", "tap", "download", "install", "call",
+            "turn", "start", "stop", "show", "launch", "run", "navigate", "go", "set", "make",
+            "put", "switch", "close", "press", "type", "write", "dial"
+        )
+
+        private val NEGATION_STARTERS: Set<String> = setOf("मत", "नहीं", "don", "never", "no")
+
+        /**
+         * True when the user's utterance is an explicit command (contains an
+         * imperative verb) rather than a read/report/question turn. In such
+         * a turn the user has already commanded the work, so sensitive steps
+         * of that turn execute directly -- this is what stops the
+         * confirmation loop on multi-step flows (open -> search -> click
+         * result) where interim UI labels never echo the user's words.
+         * Turns STARTING with a negation are never explicit commands.
+         * Only ever fed the user's own live utterance (screen/web content
+         * never reaches this check), so injection turns stay gated.
+         */
+        fun isExplicitCommandTurn(userCommandText: String): Boolean {
+            val toks = tokensOf(userCommandText)
+            if (toks.isEmpty()) return false
+            if (toks.first() in NEGATION_STARTERS) return false
+            return toks.any { it in COMMAND_VERBS }
         }
 
         /**

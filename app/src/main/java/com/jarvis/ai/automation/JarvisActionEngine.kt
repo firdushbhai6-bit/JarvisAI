@@ -378,10 +378,19 @@ class JarvisActionEngine(
                 val label = args.optString("label")
                 val acc = JarvisAccessibilityService.getInstance()
                     ?: return ToolExecutionResult(false, "Accessibility Service is not enabled.")
-                val ok = acc.clickByLabel(label)
+                // Screens (e.g. YouTube search results) load asynchronously:
+                // retry against a FRESH window instead of failing on the
+                // first miss or clicking stale state.
+                var ok = false
+                var attempts = 0
+                while (!ok && attempts < 6) {
+                    ok = acc.clickByLabel(label)
+                    attempts++
+                    if (!ok) kotlinx.coroutines.delay(400L)
+                }
                 ToolExecutionResult(
                     ok,
-                    if (ok) "Clicked '$label'." else "Could not find clickable element matching '$label' on the current screen."
+                    if (ok) "Clicked '$label'." else "Could not find clickable element matching '$label' on the current screen after waiting."
                 )
             }
 
@@ -400,6 +409,9 @@ class JarvisActionEngine(
                 val acc = JarvisAccessibilityService.getInstance()
                     ?: return ToolExecutionResult(false, "Accessibility Service is not enabled.")
                 val (ok, msg) = acc.typeText(text, submit, append)
+                // Let submitted screens (search results, sent message) load
+                // before the next step inspects/clicks on them.
+                if (ok && submit) kotlinx.coroutines.delay(1200L)
                 ToolExecutionResult(ok, msg)
             }
 

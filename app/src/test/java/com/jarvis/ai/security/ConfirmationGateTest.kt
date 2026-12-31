@@ -393,4 +393,98 @@ class ConfirmationGateTest {
         assertTrue(spokenM.contains("Delete"))
     }
 
+
+    // ---- Explicit command turns execute directly (no confirmation loop) ----
+
+    @Test
+    fun `explicit command turn executes clicks directly even without label echo`() {
+        val gate = gate()
+        // The YouTube search icon label "Search" never appears in the user's
+        // Hindi words, yet the turn is an explicit command (खोलो/चलाओ):
+        val searchIcon = call("click_ui_element", """{"label":"Search"}""")
+        val userText = "YouTube खोलो और गाना चलाओ"
+        assertTrue(ConfirmationGate.isExplicitCommandTurn(userText))
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(searchIcon, userText)
+        )
+        for (persona in PersonaId.values()) {
+            assertTrue(
+                gate.authorize(searchIcon, persona, userText)
+                    is ConfirmationGate.Authorization.Allowed
+            )
+        }
+    }
+
+    @Test
+    fun `follow-up command opens previous search result directly`() {
+        val title = call(
+            "click_ui_element",
+            """{"label":"Dil De Diya | Kumar Sanu | Alka Yagnik"}"""
+        )
+        // "अब इस गाने को खोलो" names no title -- the explicit command plus
+        // conversation context authorizes opening the matched result.
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(title, "अब इस गाने को खोलो")
+        )
+    }
+
+    @Test
+    fun `multi-step voice command executes every step directly`() {
+        val gate = gate()
+        val userText = "यूट्यूब खोलो, Dil De Diya सर्च करो और सही गाना चला दो"
+        val steps = listOf(
+            call("open_app", """{"app_name":"YouTube"}"""),
+            call("click_ui_element", """{"label":"Search"}"""),
+            call("type_text", """{"text":"Dil De Diya","submit":true}"""),
+            call("click_ui_element", """{"label":"Dil De Diya | Kumar Sanu"}""")
+        )
+        for (persona in PersonaId.values()) {
+            for (step in steps) {
+                assertEquals(
+                    ConfirmationGate.GateDecision.DIRECT,
+                    ConfirmationGate.classify(step, userText)
+                )
+                assertTrue(
+                    gate.authorize(step, persona, userText)
+                        is ConfirmationGate.Authorization.Allowed
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `read and report turns are not explicit commands`() {
+        assertFalse(ConfirmationGate.isExplicitCommandTurn("स्क्रीन पढ़ो और बताओ इसमें क्या है"))
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(clickDelete, "स्क्रीन पढ़ो और बताओ इसमें क्या है")
+        )
+        // Negation-led turns never count as commands:
+        assertFalse(ConfirmationGate.isExplicitCommandTurn("मत करो, सिर्फ़ पढ़ो"))
+        assertEquals(
+            ConfirmationGate.GateDecision.SPOKEN_CONFIRM,
+            ConfirmationGate.classify(clickDelete, "मत करो, सिर्फ़ पढ़ो")
+        )
+    }
+
+    @Test
+    fun `back navigation and app opening stay direct`() {
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(
+                call("navigate_system", """{"action":"back"}"""),
+                "वापस जाओ"
+            )
+        )
+        assertEquals(
+            ConfirmationGate.GateDecision.DIRECT,
+            ConfirmationGate.classify(
+                call("open_app", """{"app_name":"WhatsApp"}"""),
+                "WhatsApp खोलो"
+            )
+        )
+    }
+
 }
