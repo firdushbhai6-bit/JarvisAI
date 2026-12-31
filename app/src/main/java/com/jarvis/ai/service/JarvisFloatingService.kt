@@ -390,6 +390,7 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
     private var active = false
 
     // Persona accent: JARVIS = original cyan (unchanged); MAYA = rose/violet.
+    private var mayaMode = false
     private var accentMain = Color.rgb(0, 229, 255)
     private var accentRing = Color.rgb(0, 190, 255)
     private var accentGlowEnd = Color.rgb(0, 145, 255)
@@ -405,7 +406,8 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
 
     fun setPersonaAccent(maya: Boolean) {
         val main = if (maya) Color.rgb(255, 110, 199) else Color.rgb(0, 229, 255)
-        if (accentMain == main) return
+        if (accentMain == main && mayaMode == maya) return
+        mayaMode = maya
         if (maya) {
             accentMain = Color.rgb(255, 110, 199)
             accentRing = Color.rgb(255, 64, 160)
@@ -422,8 +424,92 @@ private class ArcReactorView(context: android.content.Context) : View(context) {
         invalidate()
     }
 
+    /**
+     * MAYA floating-bubble identity: soft rose/violet orb with petal arcs and
+     * tilted orbital rings — deliberately different geometry from JARVIS's
+     * reactor bubble (which remains the default drawing path above).
+     */
+    private fun drawMayaBubble(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val cx = w / 2f
+        val cy = h / 2f
+        val r = minOf(w, h) * 0.46f
+        val time = android.os.SystemClock.uptimeMillis()
+        val rose = Color.rgb(255, 110, 199)
+        val violet = Color.rgb(186, 104, 255)
+        val activeBoost = if (active) 1.12f else 1.0f
+
+        // Halo
+        canvas.drawCircle(cx, cy, r * activeBoost, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, cy, r,
+                intArrayOf(accentHalo, accentHaloMid, Color.TRANSPARENT),
+                null, Shader.TileMode.CLAMP
+            )
+        })
+
+        // Dark shell
+        paint.shader = null
+        paint.style = Paint.Style.FILL
+        paint.color = Color.rgb(24, 8, 28)
+        canvas.drawCircle(cx, cy, r * 0.88f, paint)
+
+        // Petal arcs (slow rotation)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = r * 0.09f
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = rose
+        val petalRot = (time % 16000L) * 0.0225f
+        for (i in 0 until 6) {
+            val rect = android.graphics.RectF(
+                cx - r * 0.80f, cy - r * 0.80f, cx + r * 0.80f, cy + r * 0.80f
+            )
+            canvas.drawArc(rect, petalRot + i * 60f + 10f, 38f, false, paint)
+        }
+
+        // Tilted orbital rings
+        val ringPaint = Paint(paint)
+        ringPaint.style = Paint.Style.STROKE
+        ringPaint.strokeWidth = r * 0.045f
+        val tilts = floatArrayOf(-32f, 28f, 82f)
+        for (idx in tilts.indices) {
+            ringPaint.color = if (idx % 2 == 0) rose else violet
+            canvas.save()
+            canvas.rotate(tilts[idx] + (time % 20000L) * 0.018f * (if (idx == 1) -1f else 1f), cx, cy)
+            val rect = android.graphics.RectF(
+                cx - r * 0.92f, cy - r * 0.34f, cx + r * 0.92f, cy + r * 0.34f
+            )
+            canvas.drawOval(rect, ringPaint)
+            canvas.restore()
+        }
+
+        // Central orb
+        paint.style = Paint.Style.FILL
+        paint.shader = RadialGradient(
+            cx - r * 0.12f, cy - r * 0.12f, r * 0.44f,
+            intArrayOf(
+                Color.WHITE,
+                rose,
+                violet,
+                Color.rgb(40, 6, 42)
+            ),
+            null, Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, r * 0.30f * activeBoost, paint)
+        paint.shader = null
+        paint.color = Color.WHITE
+        canvas.drawCircle(cx, cy, r * 0.06f, paint)
+
+        postInvalidateDelayed(33L)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (mayaMode) {
+            drawMayaBubble(canvas)
+            return
+        }
 
         val w = width.toFloat()
         val h = height.toFloat()
