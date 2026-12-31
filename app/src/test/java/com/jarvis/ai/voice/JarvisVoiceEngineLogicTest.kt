@@ -48,4 +48,23 @@ class JarvisVoiceEngineLogicTest {
             JarvisVoiceEngine.shouldPreferOnDeviceRecognizer("en-IN", sdkInt = 35, onDeviceAvailable = true, forceStandard = true)
         )
     }
+
+    @Test
+    fun `client error restarts only when continuous and not intentional stop`() {
+        // Real recognizer death while background loop is on -> restart.
+        assertTrue(JarvisVoiceEngine.shouldRestartOnClientError(true, false, 5000L))
+        // Our own destroy() echo right after Stop/Mute -> must NOT resurrect.
+        assertFalse(JarvisVoiceEngine.shouldRestartOnClientError(true, false, 100L))
+        // While TTS is speaking, the utterance callbacks own the restart.
+        assertFalse(JarvisVoiceEngine.shouldRestartOnClientError(true, true, 5000L))
+        // Loop off -> never restart.
+        assertFalse(JarvisVoiceEngine.shouldRestartOnClientError(false, false, 5000L))
+    }
+
+    @Test
+    fun `conversation window covers natural background follow-ups`() {
+        // Background standby discards nameless speech after this window;
+        // 90s covers normal reply pauses for both personas.
+        assertEquals(90_000L, JarvisVoiceEngine.CONVERSATION_WINDOW_MS)
+    }
 }
