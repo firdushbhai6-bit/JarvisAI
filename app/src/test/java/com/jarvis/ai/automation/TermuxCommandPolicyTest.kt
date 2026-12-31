@@ -164,7 +164,7 @@ class TermuxCommandPolicyTest {
     }
 
     @Test
-    fun `sed in-place variants and w/e commands are gated, plain sed still works`() {
+    fun `sed in-place variants and script write-execute commands are gated, plain sed still works`() {
         needsConfirmation("sed --in-place -e 's/a/b/' file.txt")  // AUDIT BYPASS
         needsConfirmation("sed --in-place=.bak 's/a/b/' file.txt")
         needsConfirmation("sed -ni '1p' file.txt")                // AUDIT BYPASS: clustered -ni
