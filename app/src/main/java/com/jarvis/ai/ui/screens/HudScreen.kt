@@ -114,6 +114,8 @@ fun HudScreen(vm: JarvisViewModel) {
     val mayaMemories by vm.mayaMemories.collectAsState()
     val gmailState by vm.gmailState.collectAsState()
     val skillStatuses by vm.skillStatuses.collectAsState()
+    val serverStatus by vm.serverStatus.collectAsState()
+    val serverStatusOk by vm.serverStatusOk.collectAsState()
     // Skill statuses depend on live device state (permissions/services);
     // re-resolve whenever the lobby becomes visible.
     LaunchedEffect(Unit) { vm.refreshSkills() }
@@ -473,7 +475,8 @@ fun HudScreen(vm: JarvisViewModel) {
                     isListening),
                 Triple("SCREEN", awarenessMode.label, awarenessMode != ScreenAwarenessMode.OFF),
                 Triple("ACCESS", if (isAccessibility) "Connected" else "Off", isAccessibility),
-                Triple("FLOAT", if (isFloating) "Active" else "Off", isFloating)
+                Triple("FLOAT", if (isFloating) "Active" else "Off", isFloating),
+                Triple("SERVER", serverStatus, serverStatusOk)
             )
             if (vertical) {
                 DashboardPanel(title = "SYSTEM STATUS", accent = accent, isMaya = isMaya) {

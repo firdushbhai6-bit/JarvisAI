@@ -12,6 +12,7 @@ import com.jarvis.ai.data.db.AppUsageEntity
 import com.jarvis.ai.data.db.ChatMessageEntity
 import com.jarvis.ai.data.db.MemoryFactEntity
 import com.jarvis.ai.data.db.ResearchReportEntity
+import com.jarvis.ai.data.security.AiBackend
 import com.jarvis.ai.data.security.ScreenAwarenessMode
 import com.jarvis.ai.gemini.GeminiModelInfo
 import com.jarvis.ai.gemini.JarvisUiState
@@ -21,6 +22,9 @@ import com.jarvis.ai.service.ScreenCaptureService
 import com.jarvis.ai.persona.MayaVoiceCandidate
 import com.jarvis.ai.persona.MemoryScope
 import com.jarvis.ai.persona.PersonaId
+import com.jarvis.ai.ollama.OllamaErrorKind
+import com.jarvis.ai.ollama.OllamaException
+import com.jarvis.ai.ollama.OllamaUrls
 import com.jarvis.ai.voice.VoiceInfoItem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -172,6 +176,21 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val _isResearching = MutableStateFlow(false)
     val isResearching: StateFlow<Boolean> = _isResearching.asStateFlow()
 
+    // ---- Optional Ollama backend (local; Gemini stays the default) ----
+    private val _ollamaModels = MutableStateFlow<List<String>>(emptyList())
+    val ollamaModels: StateFlow<List<String>> = _ollamaModels.asStateFlow()
+
+    private val _ollamaStatus = MutableStateFlow(initialOllamaStatusText())
+    val ollamaStatus: StateFlow<String> = _ollamaStatus.asStateFlow()
+
+    // Short honest server line for the HUD SYSTEM STATUS panel; refreshed
+    // only by explicit user actions (save/test/fetch/chat), never polled.
+    private val _serverStatus = MutableStateFlow(serverStatusText())
+    val serverStatus: StateFlow<String> = _serverStatus.asStateFlow()
+
+    private val _serverStatusOk = MutableStateFlow(serverStatusOk())
+    val serverStatusOk: StateFlow<Boolean> = _serverStatusOk.asStateFlow()
+
     fun sendTextMessage(text: String) {
         app.brain.submitUserQuery(text, speakReply = true)
     }
@@ -264,6 +283,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun saveAndTestApiKey(apiKey: String, model: String) {
         config.geminiApiKey = apiKey
         config.selectedModel = model
+        refreshServerStatus()
         _apiTestStatus.value = "Testing Gemini API connection..."
         viewModelScope.launch {
             app.geminiClient.testConnection(apiKey, model).fold(
@@ -297,6 +317,129 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             )
         }
+    }
+
+    private fun initialOllamaStatusText(): String {
+        val last = config.ollamaLastStatus
+        return when {
+            config.ollamaServerUrl.isBlank() ->
+                "No Ollama server address saved yet — enter one below, then Fetch models."
+            config.ollamaModel.isBlank() ->
+                "Server saved (${config.ollamaServerUrl}). Fetch models and pick one."
+            last.isBlank() -> "Not tested yet — tap Test connection."
+            last == "Connected" -> "Last check: connected to ${config.ollamaServerUrl}."
+            else -> "Last check: $last (${config.ollamaServerUrl})."
+        }
+    }
+
+    private fun serverStatusText(): String = when (config.aiBackend) {
+        AiBackend.GEMINI ->
+            if (config.geminiApiKey.isNotBlank()) "Gemini • ready" else "Gemini • no key"
+        AiBackend.OLLAMA -> {
+            val last = config.ollamaLastStatus
+            when {
+                config.ollamaServerUrl.isBlank() || config.ollamaModel.isBlank() ->
+                    "Ollama • not set up"
+                last == "Connected" -> "Ollama • connected"
+                last.isNotBlank() -> "Ollama • ${last.lowercase()}"
+                else -> "Ollama • not tested"
+            }
+        }
+    }
+
+    private fun serverStatusOk(): Boolean = when (config.aiBackend) {
+        AiBackend.GEMINI -> config.geminiApiKey.isNotBlank()
+        AiBackend.OLLAMA -> config.ollamaLastStatus == "Connected" &&
+            config.ollamaServerUrl.isNotBlank() && config.ollamaModel.isNotBlank()
+    }
+
+    private fun refreshServerStatus() {
+        _serverStatus.value = serverStatusText()
+        _serverStatusOk.value = serverStatusOk()
+    }
+
+    fun setAiBackend(backend: AiBackend) {
+        config.aiBackend = backend
+        refreshServerStatus()
+    }
+
+    fun saveOllamaSettings(serverUrl: String, model: String) {
+        val normalized = OllamaUrls.normalize(serverUrl)
+        if (normalized == null) {
+            _ollamaStatus.value = OllamaUrls.describeProblem(serverUrl)
+            return
+        }
+        config.ollamaServerUrl = normalized
+        config.ollamaModel = model.trim()
+        refreshServerStatus()
+        _ollamaStatus.value = if (model.isBlank()) {
+            "Saved Ollama server ($normalized). Now Fetch models and pick one."
+        } else {
+            "Saved Ollama settings ($normalized • ${model.trim()})."
+        }
+    }
+
+    fun fetchOllamaModels(serverUrl: String) {
+        val target = serverUrl.ifBlank { config.ollamaServerUrl }
+        val normalized = OllamaUrls.normalize(target)
+        if (normalized == null) {
+            _ollamaStatus.value = OllamaUrls.describeProblem(target)
+            return
+        }
+        _ollamaStatus.value = "Connecting to Ollama at $normalized …"
+        viewModelScope.launch {
+            app.ollamaClient.listModels(normalized).fold(
+                onSuccess = { list ->
+                    _ollamaModels.value = list
+                    config.ollamaServerUrl = normalized
+                    config.ollamaLastStatus = "Connected"
+                    config.ollamaLastStatusAtMillis = System.currentTimeMillis()
+                    refreshServerStatus()
+                    _ollamaStatus.value = if (list.isEmpty()) {
+                        "Connected to $normalized, but no models are pulled yet. " +
+                            "On your PC run: ollama pull llama3.2 (or any model), then fetch again."
+                    } else {
+                        "Connected — ${list.size} model(s) on this server. Tap one to select it."
+                    }
+                },
+                onFailure = { err -> markOllamaFailure(err) }
+            )
+        }
+    }
+
+    fun testOllamaConnection(serverUrl: String) {
+        val target = serverUrl.ifBlank { config.ollamaServerUrl }
+        val normalized = OllamaUrls.normalize(target)
+        if (normalized == null) {
+            _ollamaStatus.value = OllamaUrls.describeProblem(target)
+            return
+        }
+        _ollamaStatus.value = "Testing Ollama connection at $normalized …"
+        viewModelScope.launch {
+            app.ollamaClient.ping(normalized).fold(
+                onSuccess = { count ->
+                    config.ollamaServerUrl = normalized
+                    config.ollamaLastStatus = "Connected"
+                    config.ollamaLastStatusAtMillis = System.currentTimeMillis()
+                    refreshServerStatus()
+                    _ollamaStatus.value =
+                        "Connected to Ollama at $normalized — $count model(s) installed."
+                },
+                onFailure = { err -> markOllamaFailure(err) }
+            )
+        }
+    }
+
+    private fun markOllamaFailure(err: Throwable) {
+        val kind = (err as? OllamaException)?.kind
+        config.ollamaLastStatus = when (kind) {
+            OllamaErrorKind.NOT_CONFIGURED, OllamaErrorKind.INVALID_URL -> "Not configured"
+            OllamaErrorKind.TIMEOUT -> "Timed out"
+            else -> "Unreachable"
+        }
+        config.ollamaLastStatusAtMillis = System.currentTimeMillis()
+        refreshServerStatus()
+        _ollamaStatus.value = err.message ?: "Ollama connection failed."
     }
 
     fun applyTtsSettings() {

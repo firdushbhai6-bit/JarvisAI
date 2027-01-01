@@ -11,6 +11,16 @@ enum class ScreenAwarenessMode(val label: String) {
     CONTINUOUS("Continuous")
 }
 
+/**
+ * Which brain answers turns. GEMINI (default) keeps the full tool/gate
+ * behaviour; OLLAMA is the user's own local server and is conversation
+ * only in this app (no device actions ever run from Ollama replies).
+ */
+enum class AiBackend(val label: String) {
+    GEMINI("Gemini"),
+    OLLAMA("Ollama (local)")
+}
+
 /** Fate of the legacy plaintext prefs file during secret migration. */
 enum class LegacyMigrationAction {
     /** Encrypted copy written durably and read back OK — safe to wipe legacy. */
@@ -209,6 +219,36 @@ class SecureConfigStore(context: Context) {
         }
         set(value) = prefs.edit().putString(KEY_SCREEN_MODE, value.name).apply()
 
+    // ---- AI backend: Gemini (default) or local Ollama (user-configured) ----
+    // Additive keys only; Gemini defaults above are unchanged. No server
+    // address or model name is hard-coded — both come from Settings.
+    // ollamaLastStatus is the honest outcome of the most recent fetch /
+    // test / chat attempt; it is never polled in the background.
+
+    var aiBackend: AiBackend
+        get() {
+            val raw = prefs.getString(KEY_AI_BACKEND, AiBackend.GEMINI.name)
+            return runCatching { AiBackend.valueOf(raw ?: "") }
+                .getOrDefault(AiBackend.GEMINI)
+        }
+        set(value) = prefs.edit().putString(KEY_AI_BACKEND, value.name).apply()
+
+    var ollamaServerUrl: String
+        get() = prefs.getString(KEY_OLLAMA_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_OLLAMA_URL, value.trim()).apply()
+
+    var ollamaModel: String
+        get() = prefs.getString(KEY_OLLAMA_MODEL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_OLLAMA_MODEL, value.trim()).apply()
+
+    var ollamaLastStatus: String
+        get() = prefs.getString(KEY_OLLAMA_LAST_STATUS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_OLLAMA_LAST_STATUS, value).apply()
+
+    var ollamaLastStatusAtMillis: Long
+        get() = prefs.getLong(KEY_OLLAMA_LAST_STATUS_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_OLLAMA_LAST_STATUS_AT, value).apply()
+
     companion object {
         /**
          * Decides the fate of the legacy plaintext file during migration.
@@ -260,6 +300,11 @@ class SecureConfigStore(context: Context) {
         private const val KEY_MAYA_VOICE_NAME_EN = "maya_voice_name_en"
         private const val KEY_MAYA_VOICE_NAME_HI = "maya_voice_name_hi"
         private const val KEY_MAYA_GREETING_ROTATION = "maya_greeting_rotation"
+        private const val KEY_AI_BACKEND = "ai_backend"
+        private const val KEY_OLLAMA_URL = "ollama_server_url"
+        private const val KEY_OLLAMA_MODEL = "ollama_model"
+        private const val KEY_OLLAMA_LAST_STATUS = "ollama_last_status"
+        private const val KEY_OLLAMA_LAST_STATUS_AT = "ollama_last_status_at"
     }
 }
 

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cleartext is permitted so the USER-CONFIGURED local Ollama server
+  (Settings -> AI Backend -> Ollama, typically a computer on the same
+  home Wi-Fi at http://192.168.x.x:11434) can be reached over plain
+  HTTP, which is how Ollama serves by default. This only *permits*
+  cleartext; HTTPS traffic (Gemini, Gmail, research) still uses TLS
+  with system trust anchors. Guidance shown in the app: only use a
+  local Ollama address on a trusted home network, never on public
+  Wi-Fi. See docs/OLLAMA_SETUP.md.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

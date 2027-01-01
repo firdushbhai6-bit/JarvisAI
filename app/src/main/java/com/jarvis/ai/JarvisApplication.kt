@@ -15,6 +15,7 @@ import com.jarvis.ai.data.db.JarvisDatabase
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiClient
 import com.jarvis.ai.gmail.GmailManager
+import com.jarvis.ai.ollama.OllamaClient
 import com.jarvis.ai.persona.PersonaManager
 import com.jarvis.ai.security.ConfirmationGate
 import com.jarvis.ai.voice.JarvisVoiceEngine
@@ -52,6 +53,8 @@ class JarvisApplication : Application() {
         private set
     lateinit var gmailManager: GmailManager
         private set
+    lateinit var ollamaClient: OllamaClient
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -71,6 +74,7 @@ class JarvisApplication : Application() {
         gmailManager = GmailManager(this)
 
         geminiClient = GeminiClient()
+        ollamaClient = OllamaClient()
         appLauncher = AppLauncher(this, dao, personaProvider)
         contactsCaller = ContactsCaller(this)
         hardwareController = HardwareController(this)
@@ -100,7 +104,8 @@ class JarvisApplication : Application() {
             scope = appScope,
             personaManager = personaManager,
             confirmationGate = confirmationGate,
-            gmailManager = gmailManager
+            gmailManager = gmailManager,
+            ollamaClient = ollamaClient
         )
     }
 
