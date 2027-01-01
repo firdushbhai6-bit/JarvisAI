@@ -25,10 +25,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import com.jarvis.ai.JarvisApplication
+import com.jarvis.ai.R
 import com.jarvis.ai.MainActivity
 import com.jarvis.ai.accessibility.ScreenContextHolder
 import com.jarvis.ai.data.security.ScreenAwarenessMode
@@ -66,6 +68,7 @@ class JarvisFloatingService : Service() {
     private var responseText: TextView? = null
     private var micButton: Button? = null
     private var panelTitle: TextView? = null
+    private var panelLogo: ImageView? = null
     /** Set by ACTION_SHOW_POPUP when the service must start first: show the popup right after creation. */
     private var showPanelOnCreate = false
     private var personaSwitchButton: Button? = null
@@ -229,12 +232,33 @@ class JarvisFloatingService : Service() {
                 topMargin = 10
             }
 
+            // Persona logo mark in the popup header (swaps with the active
+            // persona in the observer below, like the accent/title already do).
+            val headerRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val logoSizePx = (30 * resources.displayMetrics.density).toInt()
+            val logoView = ImageView(context).apply {
+                setImageResource(
+                    if (app.personaManager.current == com.jarvis.ai.persona.PersonaId.MAYA) {
+                        R.drawable.ic_maya_logo
+                    } else {
+                        R.drawable.ic_jarvis_logo
+                    }
+                )
+                layoutParams = LinearLayout.LayoutParams(logoSizePx, logoSizePx).apply {
+                    rightMargin = (8 * resources.displayMetrics.density).toInt()
+                }
+            }
+            panelLogo = logoView
             val title = TextView(context).apply {
                 text = "${app.personaManager.current.displayName} OPERATOR HUD"
                 textSize = 13f
                 setTextColor(Color.parseColor("#00E5FF"))
             }
             panelTitle = title
+            headerRow.addView(logoView)
+            headerRow.addView(title)
             val status = TextView(context).apply {
                 text = "Status: Standby"
                 textSize = 11f
@@ -359,7 +383,7 @@ class JarvisFloatingService : Service() {
             panelRow2.addView(minimizeBtn)
             panelRow2.addView(exitBtn)
 
-            addView(title)
+            addView(headerRow)
             addView(status)
             addView(resp)
             addView(personaBtn)
@@ -433,6 +457,10 @@ class JarvisFloatingService : Service() {
             app.personaManager.activePersona.collect { persona ->
                 bubbleLabel?.setPersonaAccent(persona == com.jarvis.ai.persona.PersonaId.MAYA)
                 panelTitle?.text = "${persona.displayName} OPERATOR HUD"
+                panelLogo?.setImageResource(
+                    if (persona == com.jarvis.ai.persona.PersonaId.MAYA) R.drawable.ic_maya_logo
+                    else R.drawable.ic_jarvis_logo
+                )
                 personaSwitchButton?.text =
                     if (persona == com.jarvis.ai.persona.PersonaId.MAYA) "Switch to JARVIS" else "Switch to MAYA"
                 // The notification title carries the persona name; refresh it.

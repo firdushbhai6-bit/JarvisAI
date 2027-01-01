@@ -1,6 +1,13 @@
 package com.jarvis.ai.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +57,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.painterResource
+import com.jarvis.ai.R
 import com.jarvis.ai.data.db.ChatMessageEntity
 import com.jarvis.ai.data.security.ScreenAwarenessMode
 import com.jarvis.ai.gemini.JarvisUiState
@@ -149,13 +160,32 @@ fun HudScreen(vm: JarvisViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "$personaName // ${if (isMaya) "COMPANION" else "OPERATOR"}",
-                    color = accent,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(
+                            if (isMaya) R.drawable.ic_maya_logo else R.drawable.ic_jarvis_logo
+                        ),
+                        contentDescription = null,
+                        modifier = Modifier.size(34.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "JARVIS AI",
+                            color = accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp
+                        )
+                        Text(
+                            text = "$personaName • ${avatarStateLabel(avatarState)}",
+                            color = JarvisMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    }
+                }
                 if (awarenessMode != ScreenAwarenessMode.OFF) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -222,22 +252,99 @@ fun HudScreen(vm: JarvisViewModel) {
         }
 
         @Composable
-        fun avatarPanel(compact: Boolean) {
+        fun awarenessRow() {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("SCREEN", color = JarvisMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                ScreenAwarenessMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = awarenessMode == mode,
+                        onClick = { vm.setScreenAwarenessMode(mode) },
+                        label = { Text("Screen: ${mode.label}", fontSize = 10.sp) }
+                    )
+                }
+            }
+        }
+
+        @Composable
+        fun skillsStrip() {
+            DashboardPanel(title = "SKILLS", accent = accent, isMaya = isMaya) {
+                if (skillStatuses.isEmpty()) {
+                    Text("Checking device capabilities…", color = JarvisMuted, fontSize = 11.sp)
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(skillStatuses, key = { it.first.id }) { (skill, status) ->
+                            val ready = status == com.jarvis.ai.skills.SkillStatus.READY
+                            val statusColor = when (status) {
+                                com.jarvis.ai.skills.SkillStatus.READY -> JarvisGreen
+                                com.jarvis.ai.skills.SkillStatus.UNAVAILABLE -> JarvisMuted
+                                else -> JarvisAmber
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isMaya) MayaCard else JarvisCard)
+                                    .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !ready) { vm.openSkillSettings(skill) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StatusDot(on = ready)
+                                Spacer(Modifier.width(4.dp))
+                                Text(skill.title, color = JarvisText, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Spacer(Modifier.width(4.dp))
+                                Text(status.label, color = statusColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        @Composable
+        fun avatarPanel(compact: Boolean, mini: Boolean = false) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Persona switching visual: the active persona's logo
+                // cross-fades/scales in above the core whenever the active
+                // persona changes (voice handoff or chip tap).
+                AnimatedContent(
+                    targetState = activePersona,
+                    transitionSpec = {
+                        (fadeIn() + scaleIn(initialScale = 0.85f)) togetherWith fadeOut()
+                    },
+                    label = "persona_logo"
+                ) { persona ->
+                    Image(
+                        painter = painterResource(
+                            if (persona == PersonaId.MAYA) R.drawable.ic_maya_logo
+                            else R.drawable.ic_jarvis_logo
+                        ),
+                        contentDescription = null,
+                        modifier = Modifier.size(if (mini) 30.dp else 40.dp)
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
                 Box(contentAlignment = Alignment.Center) {
                     EnergyCoreBackdrop(
                         state = avatarState,
                         accent = accent,
-                        modifier = Modifier.size(if (compact) 242.dp else 296.dp)
+                        modifier = Modifier.size(
+                            if (mini) 186.dp else if (compact) 242.dp else 296.dp
+                        )
                     )
                     AiAvatar(
                         persona = activePersona,
                         state = avatarState,
                         onClick = { vm.toggleListening() },
-                        size = if (compact) 168.dp else 210.dp
+                        size = if (mini) 128.dp else if (compact) 168.dp else 210.dp
                     )
                 }
                 Spacer(Modifier.height(2.dp))
@@ -258,19 +365,6 @@ fun HudScreen(vm: JarvisViewModel) {
                     fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ScreenAwarenessMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = awarenessMode == mode,
-                            onClick = { vm.setScreenAwarenessMode(mode) },
-                            label = { Text("Screen: ${mode.label}", fontSize = 10.sp) }
-                        )
-                    }
-                }
             }
         }
 
@@ -636,6 +730,8 @@ fun HudScreen(vm: JarvisViewModel) {
                     ) {
                         DashboardPanel(title = "$personaName CORE", accent = accent, isMaya = isMaya) {
                             avatarPanel(compact = false)
+                            Spacer(Modifier.height(6.dp))
+                            awarenessRow()
                         }
                         systemPanel(vertical = true)
                         memoryStatusRow()
@@ -655,16 +751,36 @@ fun HudScreen(vm: JarvisViewModel) {
         } else {
             Column(Modifier.fillMaxSize()) {
                 header()
-                Spacer(Modifier.height(4.dp))
-                avatarPanel(compact = true)
-                Spacer(Modifier.height(8.dp))
-                activityPanel()
                 Spacer(Modifier.height(6.dp))
-                systemPanel(vertical = false)
+                // Command-center grid: left system rail | center AI core | right live activity.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        systemPanel(vertical = true)
+                        awarenessRow()
+                    }
+                    DashboardPanel(
+                        title = "$personaName CORE",
+                        accent = accent,
+                        isMaya = isMaya,
+                        modifier = Modifier.weight(1.3f)
+                    ) {
+                        avatarPanel(compact = true, mini = true)
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        activityPanel()
+                    }
+                }
                 memoryStatusRow()
                 aiControlsRow()
                 Spacer(Modifier.height(6.dp))
-                skillsPanel(modifier = Modifier.height(190.dp))
+                skillsStrip()
                 Spacer(Modifier.height(8.dp))
                 conversationPanel(modifier = Modifier.weight(1f))
                 Spacer(Modifier.height(8.dp))
@@ -679,10 +795,11 @@ private fun DashboardPanel(
     title: String,
     accent: Color,
     isMaya: Boolean,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .background(if (isMaya) MayaSurface else JarvisSurface, RoundedCornerShape(14.dp))
             .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))

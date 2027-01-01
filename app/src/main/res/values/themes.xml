@@ -3,7 +3,7 @@
     <style name="Theme.JarvisAI" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">#050A14</item>
         <item name="android:navigationBarColor">#050A14</item>
-        <item name="android:windowBackground">#050A14</item>
+        <item name="android:windowBackground">@drawable/splash_background</item>
     </style>
 
     <style name="Theme.JarvisAI.Transparent" parent="android:Theme.Translucent.NoTitleBar">
