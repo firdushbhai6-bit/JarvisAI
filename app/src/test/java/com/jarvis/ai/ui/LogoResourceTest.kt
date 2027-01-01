@@ -20,6 +20,13 @@ class LogoResourceTest {
     }
 
     @Test
+    fun `holographic avatar art exists for both personas`() {
+        assertTrue(R.drawable.avatar_jarvis_hologram != 0)
+        assertTrue(R.drawable.avatar_maya_hologram != 0)
+        assertNotEquals(R.drawable.avatar_jarvis_hologram, R.drawable.avatar_maya_hologram)
+    }
+
+    @Test
     fun `icon and splash assets exist`() {
         assertTrue(R.drawable.ic_jarvis_logo_foreground != 0)
         assertTrue(R.drawable.ic_jarvis_logo_mono != 0)

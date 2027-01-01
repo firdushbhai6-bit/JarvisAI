@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -161,21 +164,36 @@ fun HudScreen(vm: JarvisViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painter = painterResource(
-                            if (isMaya) R.drawable.ic_maya_logo else R.drawable.ic_jarvis_logo
-                        ),
-                        contentDescription = null,
-                        modifier = Modifier.size(34.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (isMaya) MayaCard else JarvisCard)
+                            .border(1.5.dp, accent, CircleShape)
+                    ) {
+                        Image(
+                            painter = painterResource(
+                                if (isMaya) R.drawable.ic_maya_logo else R.drawable.ic_jarvis_logo
+                            ),
+                            contentDescription = null,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text(
                             text = "JARVIS AI",
                             color = accent,
-                            fontSize = 14.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp
+                            letterSpacing = 2.sp,
+                            style = androidx.compose.ui.text.TextStyle(
+                                shadow = androidx.compose.ui.text.Shadow(
+                                    color = accent,
+                                    blurRadius = 14f
+                                )
+                            )
                         )
                         Text(
                             text = "$personaName • ${avatarStateLabel(avatarState)}",
@@ -218,6 +236,10 @@ fun HudScreen(vm: JarvisViewModel) {
                     FilterChip(
                         selected = activePersona == persona,
                         onClick = { vm.switchPersona(persona) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = accent.copy(alpha = 0.85f),
+                            selectedLabelColor = Color.White
+                        ),
                         label = {
                             Text(
                                 text = if (persona == PersonaId.MAYA) vm.config.mayaAssistantName else vm.config.assistantName,
@@ -551,9 +573,18 @@ fun HudScreen(vm: JarvisViewModel) {
             ) {
                 Button(
                     onClick = { vm.toggleListening() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (aiOn) JarvisCrimson else accent,
+                        contentColor = Color.White
+                    )
                 ) {
-                    Text(if (aiOn) "Stop AI" else "Start AI", fontSize = 12.sp)
+                    Text(
+                        if (aiOn) "Stop AI" else "Start AI",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 OutlinedButton(
                     onClick = {
@@ -801,8 +832,13 @@ private fun DashboardPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(if (isMaya) MayaSurface else JarvisSurface, RoundedCornerShape(14.dp))
-            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            .background(
+                Brush.verticalGradient(
+                    if (isMaya) listOf(MayaSurface, MayaCard) else listOf(JarvisSurface, JarvisCard)
+                ),
+                RoundedCornerShape(14.dp)
+            )
+            .border(1.2.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
             .padding(12.dp)
     ) {
         Text(

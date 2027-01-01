@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -13,21 +14,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.ai.R
 import com.jarvis.ai.gemini.JarvisUiState
 import com.jarvis.ai.persona.PersonaId
 import com.jarvis.ai.ui.theme.JarvisCrimson
@@ -81,6 +88,10 @@ fun useTwoColumnLayout(widthDp: Float, heightDp: Float): Boolean =
  * - MAYA: floral-orbital — petal arcs, three tilted gyroscopic orbit rings with
  *   orbiting particles, and a soft rose/violet orb. Not a recolored reactor.
  *
+ * A holographic figure of the active persona (black-backed art drawn with
+ * Screen blend) floats inside the ring mechanics, so the center reads as a
+ * glowing hologram avatar orbited by neon rings rather than a bare orb.
+ *
  * Motion honestly reflects state: breathing idle pulse, expanding rings while
  * listening, faster rotation while thinking/executing, an approximate voice
  * waveform while speaking (no real amplitude/lip-sync is available, so none
@@ -97,6 +108,17 @@ fun AiAvatar(
     val isMaya = persona == PersonaId.MAYA
     val accent = if (isMaya) MayaRose else JarvisCyan
     val coreColor = if (state == AvatarState.ERROR) JarvisCrimson else accent
+
+    // Holographic figure art (black-backed PNGs in drawable-nodpi), drawn
+    // with BlendMode.Screen so black becomes transparent over the panel:
+    // the persona reads as a glowing hologram inside the orbiting rings.
+    val context = LocalContext.current
+    val hologram = remember(persona) {
+        val resId = if (isMaya) R.drawable.avatar_maya_hologram else R.drawable.avatar_jarvis_hologram
+        runCatching {
+            BitmapFactory.decodeResource(context.resources, resId)?.asImageBitmap()
+        }.getOrNull()
+    }
 
     val rotationDuration = when (state) {
         AvatarState.THINKING, AvatarState.EXECUTING -> 2200
@@ -188,6 +210,25 @@ fun AiAvatar(
                 drawJarvisAvatar(center, radius, rotation, pulse, state, coreColor, strokeWide, strokeThin)
             }
 
+            // Holographic figure over the ring mechanics: Screen blend makes
+            // the art's black background transparent, so the glowing bust
+            // floats inside the orbiting rings (which stay visible around
+            // the silhouette). Scale breathes gently with the pulse.
+            hologram?.let { bmp ->
+                val dstH = radius * 2f * 1.1f * pulse
+                val dstW = dstH * (bmp.width.toFloat() / bmp.height.toFloat())
+                drawImage(
+                    image = bmp,
+                    topLeft = Offset(center.x - dstW / 2f, center.y - dstH / 2f),
+                    dstSize = IntSize(
+                        dstW.toInt().coerceAtLeast(1),
+                        dstH.toInt().coerceAtLeast(1)
+                    ),
+                    alpha = 0.97f,
+                    blendMode = BlendMode.Screen
+                )
+            }
+
             // Speaking: approximate radial waveform (honest animation, not lip-sync)
             if (state == AvatarState.SPEAKING) {
                 val bars = 28
@@ -209,6 +250,7 @@ fun AiAvatar(
         }
 
         Text(
+            modifier = Modifier.align(Alignment.BottomCenter),
             text = avatarStateLabel(state),
             color = coreColor,
             fontSize = 10.sp,

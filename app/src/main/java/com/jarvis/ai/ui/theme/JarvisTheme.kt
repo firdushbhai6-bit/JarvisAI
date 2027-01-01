@@ -5,9 +5,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-val JarvisBg = Color(0xFF050A14)
-val JarvisSurface = Color(0xFF0B1528)
-val JarvisCard = Color(0xFF101F38)
+val JarvisBg = Color(0xFF06040F)
+val JarvisSurface = Color(0xFF0D0A1E)
+val JarvisCard = Color(0xFF16102B)
 val JarvisCyan = Color(0xFF00E5FF)
 val JarvisCyanDim = Color(0xFF007A99)
 val JarvisAmber = Color(0xFFFFB300)
@@ -21,9 +21,9 @@ val JarvisMuted = Color(0xFF7FA3B8)
 val MayaRose = Color(0xFFFF6EC7)
 val MayaRoseDim = Color(0xFFB03A8C)
 val MayaViolet = Color(0xFFBA68FF)
-val MayaBg = Color(0xFF140814)
-val MayaSurface = Color(0xFF22102A)
-val MayaCard = Color(0xFF331A3D)
+val MayaBg = Color(0xFF0C0414)
+val MayaSurface = Color(0xFF1A0A24)
+val MayaCard = Color(0xFF27112F)
 
 private val DarkHudColorScheme = darkColorScheme(
     primary = JarvisCyan,
