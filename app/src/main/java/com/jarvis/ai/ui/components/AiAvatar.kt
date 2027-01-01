@@ -221,7 +221,7 @@ fun AiAvatar(
                 drawImage(
                     image = bmp,
                     srcOffset = IntOffset.Zero,
-                    srcSize = bmp.intrinsicSize,
+                    srcSize = IntSize(bmp.width, bmp.height),
                     dstOffset = IntOffset(
                         (center.x - dstW / 2f).toInt(),
                         (center.y - dstH / 2f).toInt()
