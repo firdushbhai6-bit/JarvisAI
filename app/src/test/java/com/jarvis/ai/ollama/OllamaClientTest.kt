@@ -124,12 +124,14 @@ class OllamaClientTest {
 
         val recorded = server.takeRequest()
         assertEquals("/api/chat", recorded.path)
-        val sentBody = recorded.body.readUtf8()
-        assertTrue(sentBody.contains(""""model":"llama3.2:latest""""))
-        assertTrue(sentBody.contains(""""stream":false"""))
-        assertTrue(sentBody.contains(""""role":"system""""))
-        assertTrue(sentBody.contains(""""role":"user""""))
-        assertTrue(sentBody.contains(""""temperature":0.7"""))
+        val sentBody = org.json.JSONObject(recorded.body.readUtf8())
+        assertEquals("llama3.2:latest", sentBody.optString("model"))
+        assertEquals(false, sentBody.optBoolean("stream"))
+        val sentMessages = sentBody.optJSONArray("messages")!!
+        assertEquals(2, sentMessages.length())
+        assertEquals("system", sentMessages.optJSONObject(0).optString("role"))
+        assertEquals("user", sentMessages.optJSONObject(1).optString("role"))
+        assertEquals(0.7, sentBody.optJSONObject("options").optDouble("temperature"), 0.001)
     }
 
     @Test
