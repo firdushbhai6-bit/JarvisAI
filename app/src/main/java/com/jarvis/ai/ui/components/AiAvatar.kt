@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -219,7 +220,12 @@ fun AiAvatar(
                 val dstW = dstH * (bmp.width.toFloat() / bmp.height.toFloat())
                 drawImage(
                     image = bmp,
-                    topLeft = Offset(center.x - dstW / 2f, center.y - dstH / 2f),
+                    srcOffset = IntOffset.Zero,
+                    srcSize = bmp.intrinsicSize,
+                    dstOffset = IntOffset(
+                        (center.x - dstW / 2f).toInt(),
+                        (center.y - dstH / 2f).toInt()
+                    ),
                     dstSize = IntSize(
                         dstW.toInt().coerceAtLeast(1),
                         dstH.toInt().coerceAtLeast(1)

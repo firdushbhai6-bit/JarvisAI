@@ -189,7 +189,7 @@ fun HudScreen(vm: JarvisViewModel) {
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 2.sp,
                             style = androidx.compose.ui.text.TextStyle(
-                                shadow = androidx.compose.ui.text.Shadow(
+                                shadow = androidx.compose.ui.graphics.Shadow(
                                     color = accent,
                                     blurRadius = 14f
                                 )
