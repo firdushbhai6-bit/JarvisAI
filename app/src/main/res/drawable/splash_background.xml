@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Startup (window background) screen: deep-space backdrop with the
+     centered JARVIS hex-core logo. Shown instantly at launch, before
+     Compose draws the lobby. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#04070D" />
+        </shape>
+    </item>
+    <item
+        android:width="150dp"
+        android:height="150dp"
+        android:gravity="center"
+        android:drawable="@drawable/ic_jarvis_logo" />
+</layer-list>
