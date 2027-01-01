@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.jarvis.ai.data.security.AiBackend
 import com.jarvis.ai.persona.MayaVoiceSelector
 import com.jarvis.ai.ui.JarvisViewModel
 import com.jarvis.ai.ui.theme.JarvisAmber
@@ -71,6 +72,8 @@ fun SettingsScreen(
     val mayaVoiceWarning by vm.mayaVoiceWarning.collectAsState()
     val ttsReady by vm.isTtsReady.collectAsState()
     val isAccessibility by vm.isAccessibilityConnected.collectAsState()
+    val ollamaModels by vm.ollamaModels.collectAsState()
+    val ollamaStatus by vm.ollamaStatus.collectAsState()
 
     var apiKey by remember { mutableStateOf(vm.config.geminiApiKey) }
     var showKey by remember { mutableStateOf(false) }
@@ -93,6 +96,9 @@ fun SettingsScreen(
     var bargeIn by remember { mutableStateOf(vm.config.bargeInEnabled) }
     var grounding by remember { mutableStateOf(vm.config.googleSearchGrounding) }
     var language by remember { mutableStateOf(vm.config.preferredLanguage) }
+    var aiBackend by remember { mutableStateOf(vm.config.aiBackend) }
+    var ollamaUrl by remember { mutableStateOf(vm.config.ollamaServerUrl) }
+    var ollamaModel by remember { mutableStateOf(vm.config.ollamaModel) }
 
     Column(
         modifier = Modifier
@@ -239,6 +245,124 @@ fun SettingsScreen(
                     unfocusedTextColor = JarvisText
                 ),
                 modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // AI Backend (Gemini default / Ollama local) — Ollama is a separate
+        // service module; choosing it never changes Gemini settings above.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(JarvisCard, RoundedCornerShape(12.dp))
+                .border(1.dp, JarvisCyan.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("AI BACKEND — GEMINI OR LOCAL OLLAMA", color = JarvisCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Gemini (default) runs the full assistant: tools, Gmail, the payments confirmation gate and research. " +
+                    "Ollama runs on YOUR computer/server and is conversation-only in this app — phone actions need Gemini. " +
+                    "No model is hard-coded: you pick the server and the model.",
+                color = JarvisMuted, fontSize = 12.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        aiBackend = AiBackend.GEMINI
+                        vm.setAiBackend(AiBackend.GEMINI)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JarvisCyan, contentColor = JarvisBg
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        if (aiBackend == AiBackend.GEMINI) "✓ Gemini (default)" else "Gemini (default)",
+                        fontSize = 11.sp
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        aiBackend = AiBackend.OLLAMA
+                        vm.setAiBackend(AiBackend.OLLAMA)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        if (aiBackend == AiBackend.OLLAMA) "✓ Ollama (local)" else "Ollama (local)",
+                        fontSize = 11.sp
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = ollamaUrl,
+                onValueChange = { ollamaUrl = it },
+                label = { Text("Ollama server URL") },
+                placeholder = { Text("http://192.168.1.10:11434") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = JarvisCyan,
+                    unfocusedBorderColor = JarvisCyan.copy(alpha = 0.35f),
+                    focusedTextColor = JarvisText,
+                    unfocusedTextColor = JarvisText
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = ollamaModel,
+                onValueChange = { ollamaModel = it },
+                label = { Text("Ollama model name") },
+                placeholder = { Text("e.g. llama3.2 — tap Fetch models to list yours") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = JarvisCyan,
+                    unfocusedBorderColor = JarvisCyan.copy(alpha = 0.35f),
+                    focusedTextColor = JarvisText,
+                    unfocusedTextColor = JarvisText
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { vm.fetchOllamaModels(ollamaUrl) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Fetch models", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = { vm.testOllamaConnection(ollamaUrl) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Test connection", fontSize = 12.sp)
+                }
+            }
+            if (ollamaModels.isNotEmpty()) {
+                Text("Models on your server (tap to select):", color = JarvisMuted, fontSize = 11.sp)
+                ollamaModels.take(12).forEach { name ->
+                    OutlinedButton(
+                        onClick = { ollamaModel = name },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (name == ollamaModel.trim()) "✓ $name" else name, fontSize = 11.sp)
+                    }
+                }
+            }
+            Button(
+                onClick = { vm.saveOllamaSettings(ollamaUrl, ollamaModel) },
+                colors = ButtonDefaults.buttonColors(containerColor = JarvisCyan, contentColor = JarvisBg),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Save Ollama settings", fontSize = 12.sp)
+            }
+            if (ollamaStatus.isNotBlank()) {
+                Text(ollamaStatus, color = JarvisAmber, fontSize = 12.sp)
+            }
+            Text(
+                "Setup: install Ollama on your PC, pull a model (ollama pull <name>), " +
+                    "allow network access (OLLAMA_HOST=0.0.0.0:11434), then enter the PC's " +
+                    "Wi-Fi address above. Full steps: docs/OLLAMA_SETUP.md in the project repo. " +
+                    "Use only on a trusted home network — a local server address is plain HTTP.",
+                color = JarvisMuted, fontSize = 11.sp
             )
         }
 

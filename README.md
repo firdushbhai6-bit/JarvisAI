@@ -66,3 +66,12 @@ Open **JARVIS AI -> Settings** and grant:
 - **System Radio Toggles**: Android 10+ restricts third-party apps from silently toggling Wi-Fi, Bluetooth, Mobile Data, or Airplane Mode. JARVIS opens the official Android Settings Panel so you can toggle them in one tap.
 - **Always-On Background Mic**: Android 14+ restricts background microphone access when an app has no active Foreground Service notification. JARVIS uses a compliant Foreground Service (`microphone|specialUse`) while the floating assistant is active.
 - **Protected Screens**: Password fields (`isPassword`) and `FLAG_SECURE` banking/DRM apps are intentionally skipped by Accessibility and Screen Capture for your privacy and security.
+
+## 5. Optional local Ollama backend
+
+**Settings → AI BACKEND** can switch the brain from Gemini (default, full
+tools) to a **local Ollama server** on your own computer (conversation only —
+no phone actions / Gmail / payments in that mode). Server URL and model are
+user-configured (nothing hard-coded): enter the PC address, tap **Fetch
+models**, pick one, Save, then **Test connection**. Full setup and
+troubleshooting: [`docs/OLLAMA_SETUP.md`](docs/OLLAMA_SETUP.md).
