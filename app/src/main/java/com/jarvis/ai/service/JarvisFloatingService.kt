@@ -8,6 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -114,17 +117,30 @@ class JarvisFloatingService : Service() {
             }
         }
 
-        // Android 14+ (targetSdk 35): manifest declares microphone|specialUse,
-        // so the runtime types MUST be passed or the service crashes with
-        // MissingForegroundServiceTypeException before listening can start.
+        // Android 14+ (targetSdk 35): manifest declares microphone|specialUse.
+        // The microphone type may only be claimed while RECORD_AUDIO is
+        // granted (otherwise the system kills the app process); without it
+        // run as specialUse only — the bubble still works and the voice
+        // engine refuses to listen with a visible error instead of crashing.
         val startNotification = buildNotification("Starting background voice...")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID, startNotification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+        val micGranted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val fgsType = if (micGranted) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                } else {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
+                }
+                startForeground(NOTIFICATION_ID, startNotification, fgsType)
+            } else {
+                startForeground(NOTIFICATION_ID, startNotification)
+            }
+        } catch (e: SecurityException) {
+            // A permission race must never crash the host process: degrade
+            // to a plain foreground notification; engine state stays honest.
             startForeground(NOTIFICATION_ID, startNotification)
         }
         _isRunning.value = true
