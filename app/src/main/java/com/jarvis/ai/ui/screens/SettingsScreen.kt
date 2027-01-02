@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.jarvis.ai.data.security.AiBackend
+import com.jarvis.ai.shizuku.ShizukuStatus
+import com.jarvis.ai.shizuku.userMessage
 import com.jarvis.ai.persona.MayaVoiceSelector
 import com.jarvis.ai.ui.JarvisViewModel
 import com.jarvis.ai.ui.theme.JarvisAmber
@@ -77,6 +79,9 @@ fun SettingsScreen(
     val isAccessibility by vm.isAccessibilityConnected.collectAsState()
     val ollamaModels by vm.ollamaModels.collectAsState()
     val ollamaStatus by vm.ollamaStatus.collectAsState()
+    val shizukuStatus by vm.shizukuStatus.collectAsState()
+    val shizukuUid by vm.shizukuPrivilegeUid.collectAsState()
+    val shizukuMessage by vm.shizukuMessage.collectAsState()
 
     var apiKey by remember { mutableStateOf(vm.config.geminiApiKey) }
     var showKey by remember { mutableStateOf(false) }
@@ -365,6 +370,51 @@ fun SettingsScreen(
                     "allow network access (OLLAMA_HOST=0.0.0.0:11434), then enter the PC's " +
                     "Wi-Fi address above. Full steps: docs/OLLAMA_SETUP.md in the project repo. " +
                     "Use only on a trusted home network — a local server address is plain HTTP.",
+                color = JarvisMuted, fontSize = 11.sp
+            )
+        }
+
+        // Shizuku (optional) -- official connection status + permission only.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(JarvisCard, RoundedCornerShape(12.dp))
+                .border(1.dp, JarvisCyan.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("SHIZUKU (OPTIONAL, ADVANCED)", color = JarvisCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(
+                shizukuStatus.userMessage() +
+                    (if (shizukuStatus == ShizukuStatus.READY && shizukuUid != null) {
+                        " Privilege uid: $shizukuUid (0=root, 2000=ADB)."
+                    } else {
+                        ""
+                    }),
+                color = JarvisText, fontSize = 12.sp
+            )
+            if (shizukuMessage.isNotBlank()) {
+                Text(shizukuMessage, color = JarvisAmber, fontSize = 12.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { vm.refreshShizukuStatus() },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Refresh status", fontSize = 12.sp)
+                }
+                Button(
+                    onClick = { vm.requestShizukuPermission() },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Grant permission", fontSize = 12.sp)
+                }
+            }
+            Text(
+                "This build only establishes the official Shizuku connection \u2014 no system-control " +
+                    "features use it yet and nothing runs automatically. Shizuku must be started " +
+                    "manually by you in its own app; JARVIS works fully without it. " +
+                    "Setup: docs/SHIZUKU_SETUP.md in the project repo.",
                 color = JarvisMuted, fontSize = 11.sp
             )
         }

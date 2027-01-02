@@ -85,3 +85,14 @@ until Start is pressed again. States (Listening / User speaking /
 Thinking / Speaking / Standby), the foreground-service rules and Android
 limitations are documented in [`docs/VOICE_LISTENING.md`](docs/VOICE_LISTENING.md);
 live session diagnostics are in Settings → VOICE.
+
+## 7. Optional Shizuku connection (official SDK, status/permission phase)
+
+The official Shizuku SDK (`dev.rikka.shizuku:api/provider` **13.1.5**, the
+latest published to Maven Central) is integrated via `ShizukuProvider` +
+`com.jarvis.ai.shizuku.ShizukuManager`: live connection status and the
+official permission flow in **Settings → SHIZUKU (OPTIONAL, ADVANCED)**.
+No system-control features use it yet and there is intentionally no
+arbitrary-command path — future actions must be added as validated
+`ShizukuAction` entries. JARVIS is fully functional without Shizuku.
+Details: [`docs/SHIZUKU_SETUP.md`](docs/SHIZUKU_SETUP.md).

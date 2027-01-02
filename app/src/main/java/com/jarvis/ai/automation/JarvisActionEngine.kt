@@ -13,6 +13,8 @@ import com.jarvis.ai.data.security.ScreenAwarenessMode
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiToolCall
 import com.jarvis.ai.gmail.GmailManager
+import com.jarvis.ai.shizuku.ShizukuManager
+import com.jarvis.ai.shizuku.ShizukuStatus
 import com.jarvis.ai.gemini.ToolExecutionResult
 import com.jarvis.ai.persona.MemoryScope
 import com.jarvis.ai.notifications.JarvisNotificationListenerService
@@ -48,8 +50,18 @@ class JarvisActionEngine(
      * Gmail facade (null only in tests/legacy constructions): gmail_*
      * tools then report honestly unavailable instead of pretending.
      */
-    private val gmailManager: GmailManager? = null
+    private val gmailManager: GmailManager? = null,
+    /**
+     * Optional official-Shizuku connection (wired by JarvisApplication).
+     * This phase establishes status only -- no tool executes through it
+     * yet, and null keeps legacy/test constructions exactly as before.
+     * Real actions must be added as validated ShizukuAction entries.
+     */
+    private val shizukuManager: ShizukuManager? = null
 ) {
+
+    /** Live Shizuku connection status, or null when not wired. */
+    fun shizukuStatus(): ShizukuStatus? = shizukuManager?.status?.value
 
     private fun activePersona(): PersonaId = runCatching { personaProvider() }
         .getOrDefault(PersonaId.JARVIS)

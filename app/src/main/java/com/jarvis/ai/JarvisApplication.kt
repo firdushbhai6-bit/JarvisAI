@@ -14,6 +14,7 @@ import com.jarvis.ai.automation.TermuxController
 import com.jarvis.ai.data.db.JarvisDatabase
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.gemini.GeminiClient
+import com.jarvis.ai.shizuku.ShizukuManager
 import com.jarvis.ai.gmail.GmailManager
 import com.jarvis.ai.ollama.OllamaClient
 import com.jarvis.ai.persona.PersonaManager
@@ -55,6 +56,8 @@ class JarvisApplication : Application() {
         private set
     lateinit var ollamaClient: OllamaClient
         private set
+    lateinit var shizukuManager: ShizukuManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -75,6 +78,9 @@ class JarvisApplication : Application() {
 
         geminiClient = GeminiClient()
         ollamaClient = OllamaClient()
+        // Official Shizuku connection (status/permission only this phase;
+        // fully inert when Shizuku is absent -- see ShizukuManager).
+        shizukuManager = ShizukuManager(this)
         appLauncher = AppLauncher(this, dao, personaProvider)
         contactsCaller = ContactsCaller(this)
         hardwareController = HardwareController(this)
@@ -92,7 +98,8 @@ class JarvisApplication : Application() {
             reminderScheduler = ReminderScheduler(this),
             personaProvider = personaProvider,
             confirmationGate = confirmationGate,
-            gmailManager = gmailManager
+            gmailManager = gmailManager,
+            shizukuManager = shizukuManager
         )
         voiceEngine = JarvisVoiceEngine(this, configStore, appScope, personaProvider)
         brain = JarvisBrain(

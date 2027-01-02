@@ -25,6 +25,9 @@ import com.jarvis.ai.persona.PersonaId
 import com.jarvis.ai.ollama.OllamaErrorKind
 import com.jarvis.ai.ollama.OllamaException
 import com.jarvis.ai.ollama.OllamaUrls
+import com.jarvis.ai.shizuku.ShizukuPermissionOutcome
+import com.jarvis.ai.shizuku.ShizukuStatus
+import com.jarvis.ai.shizuku.userMessage
 import com.jarvis.ai.voice.VoiceInfoItem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +56,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     /** Diagnostics: active capture session id (0 = none; max 1 at a time). */
     val activeCaptureSession: StateFlow<Int> = app.voiceEngine.activeCaptureSession
     val captureSessionsStarted: StateFlow<Long> = app.voiceEngine.captureSessionsStarted
+    /** Official Shizuku connection state (READY only after user grant). */
+    val shizukuStatus: StateFlow<ShizukuStatus> = app.shizukuManager.status
+    val shizukuPrivilegeUid: StateFlow<Int?> = app.shizukuManager.privilegeUid
+    private val _shizukuMessage = MutableStateFlow("")
+    val shizukuMessage: StateFlow<String> = _shizukuMessage.asStateFlow()
     val partialTranscript: StateFlow<String> = app.voiceEngine.partialTranscript
     val availableVoices: StateFlow<List<VoiceInfoItem>> = app.voiceEngine.availableVoices
     val isFloatingActive: StateFlow<Boolean> = JarvisFloatingService.isRunning
@@ -368,6 +376,28 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun setAiBackend(backend: AiBackend) {
         config.aiBackend = backend
         refreshServerStatus()
+    }
+
+    fun refreshShizukuStatus() {
+        app.shizukuManager.refresh()
+        _shizukuMessage.value = app.shizukuManager.status.value.userMessage()
+    }
+
+    fun requestShizukuPermission() {
+        _shizukuMessage.value = when (app.shizukuManager.requestPermission()) {
+            ShizukuPermissionOutcome.ALREADY_GRANTED ->
+                "Shizuku permission already granted."
+            ShizukuPermissionOutcome.REQUEST_SENT ->
+                "Permission request sent \u2014 approve it in the Shizuku dialog."
+            ShizukuPermissionOutcome.DENIED_DONT_ASK_AGAIN ->
+                "Permission was denied with 'don\u2019t ask again'. Re-enable JARVIS in the Shizuku app, then Refresh."
+            ShizukuPermissionOutcome.SERVICE_NOT_RUNNING ->
+                "Shizuku service is not running. Start it in the Shizuku app, then try again."
+            ShizukuPermissionOutcome.PRE_V11_UNSUPPORTED ->
+                "Installed Shizuku is too old (pre-v11). Update Shizuku, then Refresh."
+            ShizukuPermissionOutcome.NOT_INSTALLED ->
+                "Shizuku app is not installed. JARVIS works normally without it."
+        }
     }
 
     fun saveOllamaSettings(serverUrl: String, model: String) {
