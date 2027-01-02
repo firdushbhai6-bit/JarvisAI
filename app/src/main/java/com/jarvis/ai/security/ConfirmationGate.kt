@@ -192,7 +192,25 @@ class ConfirmationGate(
             // run_termux_command: JarvisActionEngine consults
             // TermuxCommandPolicy first — Allowed (safe read-only) commands
             // never reach authorize(); RequiresConfirmation ones do.
-            "run_termux_command"
+            "run_termux_command",
+            // Phone-control additions (AndroidActionEngine): SMS is a
+            // person-payload (provenance-checked like WhatsApp); force-stop
+            // disrupts the named app; move deletes the source after copy.
+            "send_sms_message",
+            "force_stop_app",
+            "move_file",
+            // Always-confirm set (see classify): data destruction must
+            // never ride on an explicit-command turn alone.
+            "uninstall_app",
+            "clear_app_data",
+            "delete_file"
+        )
+
+        /** Destructive phone-control tools: spoken-confirm even when user-commanded. */
+        val ALWAYS_SPOKEN_CONFIRM_TOOLS: Set<String> = setOf(
+            "uninstall_app",
+            "clear_app_data",
+            "delete_file"
         )
 
         /**
@@ -251,6 +269,18 @@ class ConfirmationGate(
                     "Type and SUBMIT this text: '${args.optString("text").take(90)}'"
                 "gmail_send_reply" ->
                     "Send prepared Gmail reply (draft ${args.optString("draft_id").take(8)})"
+                "send_sms_message" ->
+                    "SMS to ${args.optString("contact_name").ifBlank { args.optString("phone_number").ifBlank { "contact" } }}: " +
+                        args.optString("message").take(90)
+                "force_stop_app" ->
+                    "Force-stop ${args.optString("app_name").ifBlank { args.optString("package_name").ifBlank { "app" } }}"
+                "clear_app_data" ->
+                    "Erase ALL data of ${args.optString("app_name").ifBlank { args.optString("package_name").ifBlank { "app" } }} (this deletes its stored data!)"
+                "uninstall_app" ->
+                    "Uninstall ${args.optString("app_name").ifBlank { args.optString("package_name").ifBlank { "app" } }}"
+                "delete_file" -> "Delete ${args.optString("path").take(120)}"
+                "move_file" ->
+                    "Move ${args.optString("source_path").take(60)} → ${args.optString("dest_path").take(60)}"
                 else -> "${call.name}: ${args.toString().take(140)}"
             }
         }
@@ -334,6 +364,13 @@ class ConfirmationGate(
             // the trusted pending-confirmation path, never from email or
             // model content.
             if (call.name == "gmail_send_reply") return GateDecision.SPOKEN_CONFIRM
+            // Irreversible phone-control actions are NEVER direct, even in
+            // an explicit command turn: uninstalling, wiping app data and
+            // deleting files must always get one spoken approval naming
+            // the exact target. Remove/rename/copy of files stay ordinary
+            // work; move_file (source-deleting) is sensitive but follows
+            // the normal provenanced-direct path.
+            if (call.name in ALWAYS_SPOKEN_CONFIRM_TOOLS) return GateDecision.SPOKEN_CONFIRM
             if (!requiresConfirmation(call)) return GateDecision.DIRECT
             return when {
                 userCommandAuthorizes(call, userCommandText) -> GateDecision.DIRECT
@@ -395,7 +432,7 @@ class ConfirmationGate(
             }
             return when (call.name) {
                 "make_call" -> anyOf(args.optString("contact_name"))
-                "send_whatsapp_message" -> {
+                "send_whatsapp_message", "send_sms_message" -> {
                     val msg = args.optString("message")
                     val shortMsg = tokensOf(msg).count { significant(it) } <= 3
                     anyOf(args.optString("contact_name")) &&
@@ -427,7 +464,8 @@ class ConfirmationGate(
             call: GeminiToolCall,
             userCommandText: String
         ): Boolean =
-            (call.name == "make_call" || call.name == "send_whatsapp_message") &&
+(call.name == "make_call" || call.name == "send_whatsapp_message" ||
+                call.name == "send_sms_message") &&
                 !userCommandAuthorizes(call, userCommandText)
 
         private val COMMAND_VERBS: Set<String> = setOf(

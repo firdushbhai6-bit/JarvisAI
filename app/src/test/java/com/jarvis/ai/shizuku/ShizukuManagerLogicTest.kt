@@ -85,10 +85,57 @@ class ShizukuManagerLogicTest {
     }
 
     @Test
-    fun `only the ping action exists in this phase`() {
-        // Guards the Phase-1 scope: no system-control action may sneak in
-        // without an explicit, reviewed addition to the sealed type.
-        val actions: List<ShizukuAction> = listOf(ShizukuAction.PingService)
-        assertEquals(1, actions.size)
+    fun `privileged actions are sealed, typed and argument-validated`() {
+        // Every privileged capability exists only as a named, validated
+        // ShizukuAction — there must never be a free-form command entry.
+        val actions: List<ShizukuAction> = listOf(
+            ShizukuAction.PingService,
+            ShizukuAction.ForceStopPackage("com.example.app"),
+            ShizukuAction.ClearPackageData("com.example.app"),
+            ShizukuAction.SetWifiEnabled(true),
+            ShizukuAction.SetBluetoothEnabled(false),
+            ShizukuAction.SetAirplaneModeEnabled(true),
+            ShizukuAction.SetMobileDataEnabled(false),
+            ShizukuAction.SetLocationEnabled(true),
+            ShizukuAction.SetNightModeEnabled(true),
+            ShizukuAction.SetBatterySaverEnabled(false),
+            ShizukuAction.SetScreenTimeout(120_000)
+        )
+        assertEquals(11, actions.size)
+    }
+
+    @Test
+    fun `package actions reject malformed or shell-flavoured package names`() {
+        listOf(
+            "",
+            "nodots",
+            "com.example..app",
+            "com.example.app ",
+            " com.example.app",
+            "com.example.app;rm -rf",
+            "com.example.app|reboot",
+            "com.example.app`id`",
+            "1com.example.app",
+            "-rf"
+        ).forEach { bad ->
+            assertTrue("accepted invalid package '$bad'", !ShizukuAction.isValidPackageName(bad))
+            runCatching { ShizukuAction.ForceStopPackage(bad) }
+                .also { assertTrue("ForceStopPackage accepted '$bad'", it.isFailure) }
+            runCatching { ShizukuAction.ClearPackageData(bad) }
+                .also { assertTrue("ClearPackageData accepted '$bad'", it.isFailure) }
+        }
+        // Ordinary valid names pass.
+        assertTrue(ShizukuAction.isValidPackageName("com.whatsapp"))
+        assertTrue(ShizukuAction.isValidPackageName("com.google.android.apps.photos"))
+        assertTrue(ShizukuAction.isValidPackageName("org.mozilla.firefox"))
+    }
+
+    @Test
+    fun `screen timeout action enforces its range`() {
+        runCatching { ShizukuAction.SetScreenTimeout(0) }.also { assertTrue(it.isFailure) }
+        runCatching { ShizukuAction.SetScreenTimeout(9_999) }.also { assertTrue(it.isFailure) }
+        runCatching { ShizukuAction.SetScreenTimeout(1_800_001) }.also { assertTrue(it.isFailure) }
+        ShizukuAction.SetScreenTimeout(10_000)
+        ShizukuAction.SetScreenTimeout(1_800_000)
     }
 }

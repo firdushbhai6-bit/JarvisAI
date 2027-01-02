@@ -77,6 +77,9 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // Required for the Shizuku privileged user-service AIDL
+        // (IJarvisPrivilegedService), same as the official Shizuku demo.
+        aidl = true
     }
 
     composeOptions {

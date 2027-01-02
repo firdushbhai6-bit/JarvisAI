@@ -50,6 +50,22 @@ class HardwareController(private val context: Context) {
         }
     }
 
+    /** Read-only counterpart of [setVolume]: current level of a stream as a percentage. */
+    fun getVolumeLevel(stream: String): ToolExecutionResult {
+        val audioMgr = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val streamType = when (stream.lowercase()) {
+            "ring" -> AudioManager.STREAM_RING
+            "alarm" -> AudioManager.STREAM_ALARM
+            "notification" -> AudioManager.STREAM_NOTIFICATION
+            "call", "voice" -> AudioManager.STREAM_VOICE_CALL
+            else -> AudioManager.STREAM_MUSIC
+        }
+        val max = audioMgr.getStreamMaxVolume(streamType)
+        val current = audioMgr.getStreamVolume(streamType)
+        val percent = if (max > 0) ((current * 100.0) / max).toInt() else 0
+        return ToolExecutionResult(true, "$stream volume is at $percent% ($current/$max).")
+    }
+
     fun setBrightness(levelPercent: Int): ToolExecutionResult {
         if (!Settings.System.canWrite(context)) {
             val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
@@ -129,6 +145,10 @@ class HardwareController(private val context: Context) {
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:${context.packageName}")
             )
+            "developer" -> Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+            "hotspot" -> Intent("android.settings.TETHER_SETTINGS")
+            "data_usage" -> Intent(Settings.ACTION_DATA_USAGE_SETTINGS)
+            "home" -> Intent(Settings.ACTION_HOME_SETTINGS)
             else -> Intent(Settings.ACTION_SETTINGS)
         }.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

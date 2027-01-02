@@ -79,6 +79,7 @@ fun SettingsScreen(
     val shizukuStatus by vm.shizukuStatus.collectAsState()
     val shizukuUid by vm.shizukuPrivilegeUid.collectAsState()
     val shizukuMessage by vm.shizukuMessage.collectAsState()
+    val permissionSnapshot by vm.permissionSnapshot.collectAsState()
 
     var apiKey by remember { mutableStateOf(vm.config.geminiApiKey) }
     var showKey by remember { mutableStateOf(false) }
@@ -408,11 +409,71 @@ fun SettingsScreen(
                 }
             }
             Text(
-                "This build only establishes the official Shizuku connection \u2014 no system-control " +
-                    "features use it yet and nothing runs automatically. Shizuku must be started " +
-                    "manually by you in its own app; JARVIS works fully without it. " +
-                    "Setup: docs/SHIZUKU_SETUP.md in the project repo.",
+                "Shizuku now powers a small allowlist of verified privileged actions (Wi-Fi/Bluetooth/airplane/" +
+                    "mobile-data/location/dark-mode/battery-saver/screen-timeout toggles, force-stop, " +
+                    "clear-data) with fixed templates only \u2014 no arbitrary shell commands, ever. " +
+                    "Shizuku must be started manually by you in its own app and JARVIS granted " +
+                    "permission; JARVIS works fully without it. Setup: docs/SHIZUKU_SETUP.md and " +
+                    "docs/PHONE_CONTROL.md in the project repo.",
                 color = JarvisMuted, fontSize = 11.sp
+            )
+        }
+
+        // Phone control & permissions -- live snapshot + official settings guides.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(JarvisCard, RoundedCornerShape(12.dp))
+                .border(1.dp, JarvisCyan.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("PHONE CONTROL & PERMISSIONS", color = JarvisCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(
+                com.jarvis.ai.automation.PermissionStatusManager.summaryText(permissionSnapshot),
+                color = JarvisText,
+                fontSize = 11.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { vm.refreshPermissionStatus() },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Refresh", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = { vm.openPermissionGuide("app_permissions") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("App permissions", fontSize = 12.sp)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { vm.openPermissionGuide("accessibility") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Accessibility", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = { vm.openPermissionGuide("notification_access") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Notifications", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = { vm.openPermissionGuide("all_files") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("All files", fontSize = 12.sp)
+                }
+            }
+            Text(
+                "Voice works hands-free for every granted capability. Missing items above open " +
+                    "their exact Android settings screen \u2014 nothing is granted silently. " +
+                    "Details: docs/PHONE_CONTROL.md in the project repo.",
+                color = JarvisMuted,
+                fontSize = 11.sp
             )
         }
 

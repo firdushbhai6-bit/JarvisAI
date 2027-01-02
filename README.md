@@ -76,13 +76,22 @@ user-configured (nothing hard-coded): enter the PC address, tap **Fetch
 models**, pick one, Save, then **Test connection**. Full setup and
 troubleshooting: [`docs/OLLAMA_SETUP.md`](docs/OLLAMA_SETUP.md).
 
-## 6. Optional Shizuku connection (official SDK, status/permission phase)
+## 6. Voice phone control + optional Shizuku (official SDK)
+
+JARVIS/MAYA control the phone hands-free: apps, radios and display
+toggles, battery/storage/network/diagnostics reads, camera/gallery/
+contacts/dialer/messaging, SMS, and file operations — in Hindi,
+English or Hinglish, through the existing Gemini brain and the shared
+confirmation gate. Routine safe actions run immediately; destructive
+ones (delete, uninstall, clear-data, sending) pause for spoken
+approval. Full matrix: [`docs/PHONE_CONTROL.md`](docs/PHONE_CONTROL.md).
 
 The official Shizuku SDK (`dev.rikka.shizuku:api/provider` **13.1.5**, the
 latest published to Maven Central) is integrated via `ShizukuProvider` +
-`com.jarvis.ai.shizuku.ShizukuManager`: live connection status and the
-official permission flow in **Settings → SHIZUKU (OPTIONAL, ADVANCED)**.
-No system-control features use it yet and there is intentionally no
-arbitrary-command path — future actions must be added as validated
-`ShizukuAction` entries. JARVIS is fully functional without Shizuku.
-Details: [`docs/SHIZUKU_SETUP.md`](docs/SHIZUKU_SETUP.md).
+`com.jarvis.ai.shizuku.ShizukuManager` (**Settings → SHIZUKU** card):
+live connection status, the official permission flow, and a typed
+privileged user service executing only allowlisted, validated
+`ShizukuAction` operations with fixed command templates — there is
+intentionally **no arbitrary-command path**. JARVIS is fully functional
+without Shizuku (radio toggles then open their settings panels honestly).
+Setup + safety: [`docs/SHIZUKU_SETUP.md`](docs/SHIZUKU_SETUP.md).
