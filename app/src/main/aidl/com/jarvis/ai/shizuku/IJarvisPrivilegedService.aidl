@@ -8,19 +8,17 @@ package com.jarvis.ai.shizuku;
 // select a named action but can never inject shell text.
 interface IJarvisPrivilegedService {
 
-    // Reserved destroy method (transaction code defined by Shizuku server).
-    void destroy() = 16777114;
+    void destroy() = 16777114; // Destroy method defined by Shizuku server
 
-    String ping();
-
-    int forceStopPackage(String packageName);
-    int clearPackageData(String packageName);
-    int setWifiEnabled(boolean enabled);
-    int setBluetoothEnabled(boolean enabled);
-    int setAirplaneModeEnabled(boolean enabled);
-    int setMobileDataEnabled(boolean enabled);
-    int setLocationEnabled(boolean enabled);
-    int setNightModeEnabled(boolean enabled);
-    int setBatterySaverEnabled(boolean enabled);
-    int setScreenTimeoutMs(int timeoutMs);
+    String ping() = 1;
+    int forceStopPackage(String packageName) = 2;
+    int clearPackageData(String packageName) = 3;
+    int setWifiEnabled(boolean enabled) = 4;
+    int setBluetoothEnabled(boolean enabled) = 5;
+    int setAirplaneModeEnabled(boolean enabled) = 6;
+    int setMobileDataEnabled(boolean enabled) = 7;
+    int setLocationEnabled(boolean enabled) = 8;
+    int setNightModeEnabled(boolean enabled) = 9;
+    int setBatterySaverEnabled(boolean enabled) = 10;
+    int setScreenTimeoutMs(int timeoutMs) = 11;
 }
