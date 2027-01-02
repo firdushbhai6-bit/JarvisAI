@@ -123,6 +123,14 @@ dependencies {
 
     // Networking & HTML Parsing for Gemini API & Research
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // Official Shizuku SDK (optional privileged local backend).
+    // Version 13.1.5 = latest published to Maven Central (verified against
+    // repo1.maven.org metadata + official Shizuku-API README changelog);
+    // the Shizuku *app* release number (13.6.x) is a different artifact.
+    // See com.jarvis.ai.shizuku + docs/SHIZUKU_SETUP.md.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("org.jsoup:jsoup:1.18.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.work:work-runtime-ktx:2.9.0")

@@ -52,6 +52,7 @@
 
     <queries>
         <package android:name="com.termux" />
+        <package android:name="moe.shizuku.privileged.api" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -131,6 +132,18 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Floating AI Assistant HUD Overlay and Voice Operator" />
         </service>
+
+        <!-- Official Shizuku provider (required for the Shizuku binder;
+             authority is per-app via ${applicationId}). The permission
+             protects it from other apps per the official sample.
+             See docs/SHIZUKU_SETUP.md. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <!-- Dedicated MediaProjection Screen Capture Service -->
         <service
