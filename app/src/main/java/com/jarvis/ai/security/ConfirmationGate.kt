@@ -206,6 +206,13 @@ class ConfirmationGate(
             "delete_file"
         )
 
+        /** Destructive phone-control tools: spoken-confirm even when user-commanded. */
+        val ALWAYS_SPOKEN_CONFIRM_TOOLS: Set<String> = setOf(
+            "uninstall_app",
+            "clear_app_data",
+            "delete_file"
+        )
+
         /**
          * Whether [call] must be gated before execution. type_text is gated
          * only when it submits (sends/enters); click_ui_element is always
