@@ -146,7 +146,7 @@ class HardwareController(private val context: Context) {
                 Uri.parse("package:${context.packageName}")
             )
             "developer" -> Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-            "hotspot" -> Intent(Settings.ACTION_TETHER_SETTINGS)
+            "hotspot" -> Intent("android.settings.TETHER_SETTINGS")
             "data_usage" -> Intent(Settings.ACTION_DATA_USAGE_SETTINGS)
             "home" -> Intent(Settings.ACTION_HOME_SETTINGS)
             else -> Intent(Settings.ACTION_SETTINGS)

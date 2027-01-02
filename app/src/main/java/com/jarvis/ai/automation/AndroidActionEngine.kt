@@ -24,6 +24,7 @@ import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
 import android.os.UserHandle
+import android.os.storage.StorageManager
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
@@ -39,7 +40,6 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Locale
-import java.util.UUID
 
 /**
  * Unified phone-control router (the "AndroidActionEngine" layer above
@@ -223,7 +223,7 @@ class AndroidActionEngine(
     }.getOrNull()
 
     private fun batterySaverState(): Boolean? = runCatching {
-        Settings.Global.getInt(appContext.contentResolver, Settings.Global.LOW_POWER, 0) != 0
+        Settings.Global.getInt(appContext.contentResolver, "low_power", 0) != 0
     }.getOrNull()
 
     /** Polls [read] until it reports [expected], the deadline passes, or reads stay unknown. */
@@ -629,7 +629,8 @@ class AndroidActionEngine(
             val own = runCatching {
                 val statsManager = appContext.getSystemService(StorageStatsManager::class.java)
                 val stats = statsManager?.queryStatsForPackage(
-                    UUID.DEFAULT, appContext.packageName, UserHandle.myUserHandle()
+                    StorageManager.UUID_DEFAULT, appContext.packageName,
+                    android.os.Process.myUserHandle()
                 )
                 stats?.let {
                     "JARVIS itself uses ${FileController.sizeLabel(it.appBytes + it.dataBytes + it.cacheBytes)} " +
@@ -646,7 +647,7 @@ class AndroidActionEngine(
 
     private fun networkStatus(): ToolExecutionResult {
         val lines = mutableListOf<String>()
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_MANAGER) as? ConnectivityManager
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val network = runCatching { cm?.activeNetwork }.getOrNull()
         val caps = network?.let { runCatching { cm?.getNetworkCapabilities(it) }.getOrNull() }
         if (network == null || caps == null) {
@@ -698,13 +699,6 @@ class AndroidActionEngine(
             val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val mem = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
             lines += "Low memory: ${mem.lowMemory}"
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            runCatching {
-                val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
-                val headroom = pm.getCurrentThermalHeadroom()
-                lines += "Thermal headroom: %.2f${if (headroom >= 1f) " (throttling now)" else ""}".format(Locale.US, headroom)
-            }
         }
         runCatching {
             val sticky = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -775,11 +769,11 @@ class AndroidActionEngine(
             val launch = pm.getLaunchIntentForPackage(pkg)
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                return try {
+                try {
                     appContext.startActivity(launch)
-                    ToolExecutionResult(true, "Opened Gallery.")
+                    return ToolExecutionResult(true, "Opened Gallery.")
                 } catch (_: Exception) {
-                    // try next
+                    // try next package
                 }
             }
         }
