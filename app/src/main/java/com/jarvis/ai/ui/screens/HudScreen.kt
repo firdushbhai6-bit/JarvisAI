@@ -342,7 +342,8 @@ fun HudScreen(vm: JarvisViewModel) {
             // larger than the column it sits in (the old zoom/overflow bug).
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val byWidth = maxWidth.value * 0.44f
-                val byHeight = if (maxHeight.isFinite) maxHeight.value * 0.62f else byWidth
+                val byHeight =
+                    if (maxHeight != androidx.compose.ui.unit.Dp.Infinity) maxHeight.value * 0.62f else byWidth
                 val avatarDp =
                     minOf(byWidth, byHeight, if (mini) 150f else 176f).coerceIn(88f, 176f)
                 val backdropDp = avatarDp * 1.32f
