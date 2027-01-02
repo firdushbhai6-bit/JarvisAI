@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -158,7 +159,7 @@ fun HudScreen(vm: JarvisViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .background(bg)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
         val twoColumn = useTwoColumnLayout(maxWidth.value, maxHeight.value)
 
@@ -301,7 +302,7 @@ fun HudScreen(vm: JarvisViewModel) {
 
         @Composable
         fun skillsStrip() {
-            DashboardPanel(title = "SKILLS", accent = accent, isMaya = isMaya) {
+            DashboardPanel(title = "SKILLS", accent = accent, isMaya = isMaya, compact = true) {
                 if (skillStatuses.isEmpty()) {
                     Text("Checking device capabilities…", color = JarvisMuted, fontSize = 11.sp)
                 } else {
@@ -336,6 +337,16 @@ fun HudScreen(vm: JarvisViewModel) {
 
         @Composable
         fun avatarPanel(compact: Boolean, mini: Boolean = false) {
+            // Responsive core sizing: the visualization derives from the
+            // panel's ACTUAL available width/height -- never a fixed dp
+            // larger than the column it sits in (the old zoom/overflow bug).
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val byWidth = maxWidth.value * 0.44f
+                val byHeight =
+                    if (maxHeight != androidx.compose.ui.unit.Dp.Infinity) maxHeight.value * 0.62f else byWidth
+                val avatarDp =
+                    minOf(byWidth, byHeight, if (mini) 150f else 176f).coerceIn(88f, 176f)
+                val backdropDp = avatarDp * 1.32f
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -356,7 +367,7 @@ fun HudScreen(vm: JarvisViewModel) {
                             else R.drawable.ic_jarvis_logo
                         ),
                         contentDescription = null,
-                        modifier = Modifier.size(if (mini) 30.dp else 40.dp)
+                        modifier = Modifier.size(if (mini) 26.dp else 34.dp)
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -364,15 +375,13 @@ fun HudScreen(vm: JarvisViewModel) {
                     EnergyCoreBackdrop(
                         state = avatarState,
                         accent = accent,
-                        modifier = Modifier.size(
-                            if (mini) 186.dp else if (compact) 242.dp else 296.dp
-                        )
+                        modifier = Modifier.size(backdropDp.dp)
                     )
                     AiAvatar(
                         persona = activePersona,
                         state = avatarState,
                         onClick = { vm.toggleListening() },
-                        size = if (mini) 128.dp else if (compact) 168.dp else 210.dp
+                        size = avatarDp.dp
                     )
                 }
                 Spacer(Modifier.height(2.dp))
@@ -390,15 +399,18 @@ fun HudScreen(vm: JarvisViewModel) {
                         AvatarState.SPEAKING, AvatarState.LISTENING -> JarvisAmber
                         else -> accent
                     },
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
+            }
             }
         }
 
         @Composable
         fun activityPanel() {
-            DashboardPanel(title = "LIVE ACTIVITY", accent = accent, isMaya = isMaya) {
+            DashboardPanel(title = "LIVE ACTIVITY", accent = accent, isMaya = isMaya, compact = true) {
                 // Voice-first: pending actions ask by VOICE only -- this is a
                 // passive status banner, deliberately without buttons.
                 pendingConfirmation?.let { pending ->
@@ -465,6 +477,8 @@ fun HudScreen(vm: JarvisViewModel) {
                         text = detail,
                         color = JarvisText,
                         fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 4.dp)
                     )
                 }
@@ -504,7 +518,14 @@ fun HudScreen(vm: JarvisViewModel) {
                                 Spacer(Modifier.width(8.dp))
                                 Text(label, color = JarvisMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
-                            Text(value, color = if (on) JarvisGreen else JarvisMuted, fontSize = 11.sp)
+                            Text(
+                                value,
+                                color = if (on) JarvisGreen else JarvisMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -531,7 +552,9 @@ fun HudScreen(vm: JarvisViewModel) {
                                 text = value,
                                 color = if (on) JarvisGreen else JarvisMuted,
                                 fontSize = 10.sp,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -796,41 +819,51 @@ fun HudScreen(vm: JarvisViewModel) {
                 }
             }
         } else {
+            // Mobile command center (desktop multi-panel composition adapted
+            // to a phone): compact status strip on top, full-width AI CORE,
+            // LIVE ACTIVITY below it, then memory/skills -- inside a
+            // SCROLLABLE dashboard zone. Start/Stop controls, conversation
+            // and the input row sit OUTSIDE the scroll zone (pinned), so no
+            // button can ever be pushed off-screen on short phones. The old
+            // three-narrow-column row is gone: it broke text vertically and
+            // overflowed the fixed-size avatar past its panel.
+            val conversationHeight =
+                (maxHeight.value * 0.30f).coerceIn(120f, 280f).dp
             Column(Modifier.fillMaxSize()) {
                 header()
+                aiControlsRow()
                 Spacer(Modifier.height(6.dp))
-                // Command-center grid: left system rail | center AI core | right live activity.
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        systemPanel(vertical = true)
-                        awarenessRow()
-                    }
+                    systemPanel(vertical = false)
                     DashboardPanel(
                         title = "$personaName CORE",
                         accent = accent,
                         isMaya = isMaya,
-                        modifier = Modifier.weight(1.3f)
+                        compact = true
                     ) {
                         avatarPanel(compact = true, mini = true)
+                        Spacer(Modifier.height(4.dp))
+                        awarenessRow()
                     }
-                    Box(modifier = Modifier.weight(1f)) {
-                        activityPanel()
-                    }
+                    activityPanel()
+                    memoryStatusRow()
+                    skillsStrip()
                 }
-                memoryStatusRow()
-                aiControlsRow()
                 Spacer(Modifier.height(6.dp))
-                skillsStrip()
-                Spacer(Modifier.height(8.dp))
-                conversationPanel(modifier = Modifier.weight(1f))
-                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(conversationHeight)
+                ) {
+                    conversationPanel(modifier = Modifier.fillMaxSize())
+                }
+                Spacer(Modifier.height(6.dp))
                 inputRow()
             }
         }
@@ -843,8 +876,11 @@ private fun DashboardPanel(
     accent: Color,
     isMaya: Boolean,
     modifier: Modifier = Modifier,
+    /** Phone density: tighter padding/corner/title gap (default = roomier panels). */
+    compact: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val corner = if (compact) 12.dp else 14.dp
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -852,19 +888,22 @@ private fun DashboardPanel(
                 Brush.verticalGradient(
                     if (isMaya) listOf(MayaSurface, MayaCard) else listOf(JarvisSurface, JarvisCard)
                 ),
-                RoundedCornerShape(14.dp)
+                RoundedCornerShape(corner)
             )
-            .border(1.2.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-            .padding(12.dp)
+            .border(1.2.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(corner))
+            .padding(if (compact) 8.dp else 12.dp)
     ) {
         Text(
             text = title,
             color = accent,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.6.sp
+            letterSpacing = 1.6.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
         content()
     }
 }
