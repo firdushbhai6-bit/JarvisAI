@@ -102,8 +102,6 @@ fun HudScreen(vm: JarvisViewModel) {
     val uiState by vm.uiState.collectAsState()
     val isListening by vm.isListening.collectAsState()
     val isSpeaking by vm.isSpeaking.collectAsState()
-    val isListeningWanted by vm.isListeningWanted.collectAsState()
-    val isUserSpeaking by vm.isUserSpeaking.collectAsState()
     val partial by vm.partialTranscript.collectAsState()
     val awarenessMode by vm.awarenessMode.collectAsState()
     val messages by vm.messages.collectAsState()
@@ -127,9 +125,7 @@ fun HudScreen(vm: JarvisViewModel) {
     val personaName = if (isMaya) vm.config.mayaAssistantName else vm.config.assistantName
     val accent = if (isMaya) MayaRose else JarvisCyan
     val bg = if (isMaya) MayaBg else JarvisBg
-    // Session rotations (silence timeouts) keep the armed state: the
-    // avatar stays in LISTENING while the one shared pipeline is armed.
-    val avatarState = avatarStateFor(isListening || isListeningWanted, isSpeaking, uiState)
+    val avatarState = avatarStateFor(isListening, isSpeaking, uiState)
 
     // DAO feed is newest-first (fixes the v1 oldest-200 freeze); display oldest -> newest.
     // Remembered: messages is the full unbounded history and this body
@@ -451,8 +447,7 @@ fun HudScreen(vm: JarvisViewModel) {
                     uiState = uiState,
                     partial = partial,
                     lastTool = lastTool,
-                    personaName = personaName,
-                    isUserSpeaking = isUserSpeaking
+                    personaName = personaName
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -490,16 +485,8 @@ fun HudScreen(vm: JarvisViewModel) {
             val items = listOf(
                 // Green only while the recognizer is actually live; an armed
                 // background loop between sessions is standby, not listening.
-                Triple(
-                    "MIC",
-                    when {
-                        isSpeaking -> "Assistant speaking"
-                        isUserSpeaking -> "Hearing you"
-                        isListeningWanted -> "Listening"
-                        else -> "Off"
-                    },
-                    isListeningWanted && !isSpeaking
-                ),
+                Triple("MIC", if (isListening) "Listening" else if (isBackgroundLoop) "Background on" else "Off",
+                    isListening),
                 Triple("SCREEN", awarenessMode.label, awarenessMode != ScreenAwarenessMode.OFF),
                 Triple("ACCESS", if (isAccessibility) "Connected" else "Off", isAccessibility),
                 Triple("FLOAT", if (isFloating) "Active" else "Off", isFloating),
@@ -604,7 +591,7 @@ fun HudScreen(vm: JarvisViewModel) {
 
         @Composable
         fun aiControlsRow() {
-            val aiOn = isListening || isBackgroundLoop || isListeningWanted
+            val aiOn = isListening || isBackgroundLoop
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -928,8 +915,7 @@ private fun activityTexts(
     uiState: JarvisUiState,
     partial: String,
     lastTool: ChatMessageEntity?,
-    personaName: String,
-    isUserSpeaking: Boolean = false
+    personaName: String
 ): Triple<String, String, Color> {
     return when (avatarState) {
         AvatarState.ERROR -> Triple(
@@ -952,19 +938,11 @@ private fun activityTexts(
             "$personaName is speaking — just talk to interrupt.",
             JarvisAmber
         )
-        AvatarState.LISTENING -> if (isUserSpeaking) {
-            Triple(
-                "USER SPEAKING",
-                if (partial.isNotBlank()) "\"$partial\"" else "Listening to you…",
-                JarvisGreen
-            )
-        } else {
-            Triple(
-                "LISTENING",
-                if (partial.isNotBlank()) "\"$partial\"" else "Waiting for your voice — silence keeps listening on.",
-                JarvisGreen
-            )
-        }
+        AvatarState.LISTENING -> Triple(
+            "LISTENING",
+            if (partial.isNotBlank()) "\"$partial\"" else "Microphone is live…",
+            JarvisGreen
+        )
         AvatarState.IDLE -> Triple(
             "STANDBY",
             if (lastTool != null) {

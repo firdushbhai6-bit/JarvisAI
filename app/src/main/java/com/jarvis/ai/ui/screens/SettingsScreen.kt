@@ -73,9 +73,6 @@ fun SettingsScreen(
     val mayaVoices by vm.mayaVoices.collectAsState()
     val mayaVoiceWarning by vm.mayaVoiceWarning.collectAsState()
     val ttsReady by vm.isTtsReady.collectAsState()
-    val listeningWanted by vm.isListeningWanted.collectAsState()
-    val captureSessionsStarted by vm.captureSessionsStarted.collectAsState()
-    val activeCaptureSession by vm.activeCaptureSession.collectAsState()
     val isAccessibility by vm.isAccessibilityConnected.collectAsState()
     val ollamaModels by vm.ollamaModels.collectAsState()
     val ollamaStatus by vm.ollamaStatus.collectAsState()
@@ -550,20 +547,6 @@ fun SettingsScreen(
                     vm.config.wakeWordEnabled = it
                 })
             }
-
-            Text(
-                "Mic pipeline: " + (if (listeningWanted) "ARMED (one shared listener for JARVIS + MAYA)" else "off") +
-                    " • capture sessions this run: $captureSessionsStarted (active #$activeCaptureSession, max 1 at a time). " +
-                    "Switching persona never opens a second mic session.",
-                color = JarvisMuted, fontSize = 11.sp
-            )
-            Text(
-                "Android shows its microphone indicator while recognition sessions run, and continuous listening " +
-                    "uses more battery. Silence does not turn listening off — sessions rotate automatically while " +
-                    "armed. Press Stop AI in the HUD to turn the mic fully off; the app never claims it is off " +
-                    "while detection is armed.",
-                color = JarvisMuted, fontSize = 11.sp
-            )
 
             Text("Speech Speed: ${String.format("%.2fx", speechSpeed)}", color = JarvisText, fontSize = 12.sp)
             Slider(

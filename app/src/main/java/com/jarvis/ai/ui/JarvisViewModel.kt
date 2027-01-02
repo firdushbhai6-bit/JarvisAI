@@ -49,13 +49,6 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     val isListening: StateFlow<Boolean> = app.voiceEngine.isListening
     val isSpeaking: StateFlow<Boolean> = app.voiceEngine.isSpeaking
     val isBackgroundLoopActive: StateFlow<Boolean> = app.voiceEngine.isBackgroundLoopActive
-    /** Armed mic pipeline (one shared listener for both personas). */
-    val isListeningWanted: StateFlow<Boolean> = app.voiceEngine.isListeningWanted
-    /** Platform VAD: user is currently speaking into the armed pipeline. */
-    val isUserSpeaking: StateFlow<Boolean> = app.voiceEngine.isUserSpeaking
-    /** Diagnostics: active capture session id (0 = none; max 1 at a time). */
-    val activeCaptureSession: StateFlow<Int> = app.voiceEngine.activeCaptureSession
-    val captureSessionsStarted: StateFlow<Long> = app.voiceEngine.captureSessionsStarted
     /** Official Shizuku connection state (READY only after user grant). */
     val shizukuStatus: StateFlow<ShizukuStatus> = app.shizukuManager.status
     val shizukuPrivilegeUid: StateFlow<Int?> = app.shizukuManager.privilegeUid
@@ -214,7 +207,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         // Toggling off must also disarm the background loop: stopListening()
         // alone removes pending restarts but leaves the loop flag "on",
         // which made the HUD claim Background-on while nothing listened.
-        if (isListening.value || isBackgroundLoopActive.value || isListeningWanted.value) {
+        if (isListening.value || isBackgroundLoopActive.value) {
             app.voiceEngine.setBackgroundLoop(false)
         } else {
             app.voiceEngine.startListening()

@@ -76,17 +76,7 @@ user-configured (nothing hard-coded): enter the PC address, tap **Fetch
 models**, pick one, Save, then **Test connection**. Full setup and
 troubleshooting: [`docs/OLLAMA_SETUP.md`](docs/OLLAMA_SETUP.md).
 
-## 6. Voice listening: one shared mic pipeline
-
-JARVIS and MAYA share exactly one microphone pipeline (one recognizer
-session at a time, persona switching never opens a second session).
-Silence keeps listening armed; an explicit Stop latches the mic off
-until Start is pressed again. States (Listening / User speaking /
-Thinking / Speaking / Standby), the foreground-service rules and Android
-limitations are documented in [`docs/VOICE_LISTENING.md`](docs/VOICE_LISTENING.md);
-live session diagnostics are in Settings → VOICE.
-
-## 7. Optional Shizuku connection (official SDK, status/permission phase)
+## 6. Optional Shizuku connection (official SDK, status/permission phase)
 
 The official Shizuku SDK (`dev.rikka.shizuku:api/provider` **13.1.5**, the
 latest published to Maven Central) is integrated via `ShizukuProvider` +

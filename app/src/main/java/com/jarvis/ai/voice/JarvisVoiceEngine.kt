@@ -14,7 +14,6 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.util.Log
 import androidx.core.content.ContextCompat
 import com.jarvis.ai.data.security.SecureConfigStore
 import com.jarvis.ai.persona.MayaVoiceCandidate
@@ -80,29 +79,6 @@ class JarvisVoiceEngine(
     private val _partialTranscript = MutableStateFlow("")
     val partialTranscript: StateFlow<String> = _partialTranscript.asStateFlow()
 
-    /**
-     * User-facing "mic pipeline armed" state, DISTINCT from the platform
-     * recognizer session: SpeechRecognizer is one-shot, so sessions rotate
-     * under the hood (silence timeout -> next session) while this stays
-     * true. HUD/avatar state derives from it, so silence never reads as
-     * "mic off". An explicit Stop latches it false until Start re-arms.
-     */
-    @Volatile private var listeningWantedFlag = false
-    @Volatile private var userStoppedListening = false
-    private val _isListeningWanted = MutableStateFlow(false)
-    val isListeningWanted: StateFlow<Boolean> = _isListeningWanted.asStateFlow()
-
-    /** True between platform VAD onBeginningOfSpeech and its end signals. */
-    private val _isUserSpeaking = MutableStateFlow(false)
-    val isUserSpeaking: StateFlow<Boolean> = _isUserSpeaking.asStateFlow()
-
-    // Capture-session diagnostics: prove at most one active session.
-    private val sessionGuard = CaptureSessionGuard()
-    private val _activeCaptureSession = MutableStateFlow(0)
-    val activeCaptureSession: StateFlow<Int> = _activeCaptureSession.asStateFlow()
-    private val _captureSessionsStarted = MutableStateFlow(0L)
-    val captureSessionsStarted: StateFlow<Long> = _captureSessionsStarted.asStateFlow()
-
     private val _availableVoices = MutableStateFlow<List<VoiceInfoItem>>(emptyList())
     val availableVoices: StateFlow<List<VoiceInfoItem>> = _availableVoices.asStateFlow()
 
@@ -130,12 +106,6 @@ class JarvisVoiceEngine(
     private var lastIntentionalStopMs: Long = 0L
 
     private val restartRunnable = Runnable {
-        // Permission revoked while armed: stop honestly (latched) instead
-        // of silently spinning or claiming to still listen.
-        if ((listeningWantedFlag || _isBackgroundLoopActive.value) && !hasMicPermission()) {
-            disarmForPermissionLoss()
-            return@Runnable
-        }
         if (shouldContinueListening() && !_isSpeaking.value && !_isListening.value) {
             startListening()
         }
@@ -156,12 +126,6 @@ class JarvisVoiceEngine(
 
     fun setBackgroundLoop(enabled: Boolean) {
         _isBackgroundLoopActive.value = enabled
-        if (enabled) {
-            userStoppedListening = false
-            setListeningWanted(true)
-        } else {
-            latchUserStop()
-        }
         mainHandler.removeCallbacks(restartRunnable)
         if (enabled) {
             if (hasMicPermission() && !_isSpeaking.value && !_isListening.value) {
@@ -179,34 +143,8 @@ class JarvisVoiceEngine(
         }
     }
 
-    private fun setListeningWanted(wanted: Boolean) {
-        listeningWantedFlag = wanted
-        _isListeningWanted.value = wanted
-    }
-
-    /** Explicit user stop: latch off until an explicit start re-arms. */
-    private fun latchUserStop() {
-        userStoppedListening = true
-        setListeningWanted(false)
-    }
-
-    /** Permission gone/revoked: disarm latched, loop off, honest error. */
-    private fun disarmForPermissionLoss() {
-        latchUserStop()
-        _isBackgroundLoopActive.value = false
-        onVoiceError?.invoke(
-            "Microphone permission is not available — listening stopped. " +
-                "Grant mic permission, then press Start AI to resume."
-        )
-    }
-
     private fun shouldContinueListening(): Boolean {
-        // The user-stop latch wins over every restart trigger (silence
-        // timeouts, TTS completion callbacks, barge-in): after an explicit
-        // Stop nothing may resurrect the mic until Start is pressed again.
-        if (userStoppedListening) return false
-        return (listeningWantedFlag || _isBackgroundLoopActive.value ||
-            configStore.continuousListening) && hasMicPermission()
+        return (_isBackgroundLoopActive.value || configStore.continuousListening) && hasMicPermission()
     }
 
     private fun scheduleRestart(delayMs: Long) {
@@ -420,7 +358,7 @@ class JarvisVoiceEngine(
         }
         mainHandler.post {
             mainHandler.removeCallbacks(restartRunnable)
-            stopRecognizerSession()
+            stopListening()
             if (!ttsReady) {
                 if (shouldContinueListening()) scheduleRestart(300L)
                 return@post
@@ -455,7 +393,7 @@ class JarvisVoiceEngine(
         val match = engine.voices?.firstOrNull { it.name == voiceName } ?: return
         mainHandler.post {
             mainHandler.removeCallbacks(restartRunnable)
-            stopRecognizerSession()
+            stopListening()
             engine.voice = match
             engine.language = match.locale
             engine.setSpeechRate(configStore.mayaSpeechSpeed)
@@ -479,7 +417,7 @@ class JarvisVoiceEngine(
 
         mainHandler.post {
             mainHandler.removeCallbacks(restartRunnable)
-            stopRecognizerSession()
+            stopListening()
             if (!ttsReady) {
                 if (shouldContinueListening()) scheduleRestart(300L)
                 return@post
@@ -521,8 +459,6 @@ class JarvisVoiceEngine(
 
     private fun handleBargeIn() {
         mainHandler.post {
-            // An explicit Stop during speech must not be undone by barge-in.
-            if (userStoppedListening) return@post
             stopSpeaking()
             activeConversationUntilMs = System.currentTimeMillis() + CONVERSATION_WINDOW_MS
             onBargeInInterrupt?.invoke()
@@ -534,14 +470,10 @@ class JarvisVoiceEngine(
 
     fun startListening() {
         if (!hasMicPermission()) {
-            disarmForPermissionLoss()
+            _isBackgroundLoopActive.value = false
+            onVoiceError?.invoke("Microphone permission is required for voice commands.")
             return
         }
-        // Explicit start intent (Start AI button, barge-in resume, loop
-        // restart): clear any previous user-stop latch so the loop may
-        // continue across silence timeouts and replies.
-        userStoppedListening = false
-        setListeningWanted(true)
         mainHandler.post {
             mainHandler.removeCallbacks(restartRunnable)
             if (_isSpeaking.value) {
@@ -555,10 +487,6 @@ class JarvisVoiceEngine(
             }
 
             destroyRecognizer()
-            val sessionId = sessionGuard.begin()
-            _activeCaptureSession.value = sessionId
-            _captureSessionsStarted.value = sessionGuard.startedCount
-            Log.d("JarvisVoice", "capture session #$sessionId started (max 1 active)")
             val localeTag = effectiveRecognitionLanguage(configStore.preferredLanguage)
             val preferOnDevice = shouldPreferOnDeviceRecognizer(
                 preferredLanguage = configStore.preferredLanguage,
@@ -586,32 +514,25 @@ class JarvisVoiceEngine(
 
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    if (!sessionGuard.isCurrent(sessionId)) return
                     _isListening.value = true
                     _partialTranscript.value = ""
                 }
 
-                override fun onBeginningOfSpeech() {
-                    if (!sessionGuard.isCurrent(sessionId)) return
-                    _isUserSpeaking.value = true
-                }
+                override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
 
                 override fun onEndOfSpeech() {
-                    if (!sessionGuard.isCurrent(sessionId)) return
                     _isListening.value = false
-                    _isUserSpeaking.value = false
                 }
 
                 override fun onError(error: Int) {
-                    if (!sessionGuard.isCurrent(sessionId)) return
                     _isListening.value = false
-                    _isUserSpeaking.value = false
                     _partialTranscript.value = ""
                     when (error) {
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                            disarmForPermissionLoss()
+                            _isBackgroundLoopActive.value = false
+                            onVoiceError?.invoke("Microphone permission denied.")
                         }
                         SpeechRecognizer.ERROR_NO_MATCH,
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
@@ -664,9 +585,7 @@ class JarvisVoiceEngine(
                 }
 
                 override fun onResults(results: Bundle?) {
-                    if (!sessionGuard.isCurrent(sessionId)) return
                     _isListening.value = false
-                    _isUserSpeaking.value = false
                     _partialTranscript.value = ""
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val spoken = matches?.firstOrNull()?.trim().orEmpty()
@@ -697,7 +616,6 @@ class JarvisVoiceEngine(
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
-                    if (!sessionGuard.isCurrent(sessionId)) return
                     val partial = partialResults
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -744,7 +662,6 @@ class JarvisVoiceEngine(
                 recognizer.startListening(intent)
             } catch (e: RuntimeException) {
                 _isListening.value = false
-                _isUserSpeaking.value = false
                 _partialTranscript.value = ""
                 if (preferOnDevice) {
                     forceStandardRecognizer = true
@@ -759,43 +676,18 @@ class JarvisVoiceEngine(
         }
     }
 
-    /**
-     * User-initiated stop (HUD Stop AI, popup Stop/Mute, emergency-stop
-     * phrase, VM emergency stop). Latches listening off: scheduled
-     * restarts and late TTS callbacks check shouldContinueListening(),
-     * which stays false until startListening() / setBackgroundLoop(true)
-     * explicitly re-arms it. This is the ONLY path that latches.
-     */
     fun stopListening() {
-        latchUserStop()
-        stopRecognizerSession()
-    }
-
-    /**
-     * Internal session teardown (before TTS speaks, voice previews):
-     * ends the current recognizer session WITHOUT latching the user-stop
-     * state, so the normal resume-after-speech restart still happens.
-     * Also invalidates the session generation so late callbacks from the
-     * destroyed recognizer are ignored instead of corrupting state.
-     */
-    private fun stopRecognizerSession() {
         lastIntentionalStopMs = System.currentTimeMillis()
         mainHandler.post {
             mainHandler.removeCallbacks(restartRunnable)
             _isListening.value = false
-            _isUserSpeaking.value = false
             _partialTranscript.value = ""
-            sessionGuard.invalidate()
-            _activeCaptureSession.value = 0
-            Log.d("JarvisVoice", "capture session stopped (internal teardown)")
             runCatching { speechRecognizer?.stopListening() }
             destroyRecognizer()
         }
     }
 
     private fun destroyRecognizer() {
-        sessionGuard.invalidate()
-        _activeCaptureSession.value = 0
         runCatching { speechRecognizer?.destroy() }
         speechRecognizer = null
     }
@@ -864,8 +756,7 @@ class JarvisVoiceEngine(
         _isBackgroundLoopActive.value = false
         mainHandler.removeCallbacks(restartRunnable)
         bargeInDetector.stop()
-        latchUserStop()
-        stopRecognizerSession()
+        stopListening()
         mainHandler.post {
             tts?.stop()
             tts?.shutdown()
