@@ -67,17 +67,36 @@ README/changelog). Docs: <https://shizuku.rikka.app/> ·
 - `ShizukuManager.execute(...)` refuses every call unless status is
   READY *and* the binder still answers, and it only accepts the sealed
   `ShizukuAction` type — there is intentionally no string-command API.
-- The manager is wired into `JarvisApplication` next to (not inside) the
-  existing action engine, which receives an optional reference for the
-  next phase. Existing actions are unchanged.
+- The manager is wired in `JarvisApplication` and handed to the
+  existing action engine (via `AndroidActionEngine`) for the
+  allowlisted actions above. All pre-existing actions are unchanged,
+  and the microphone/voice system is completely separate from Shizuku.
 
-## Limitations of this phase
+## Privileged actions (allowlist since the phone-control upgrade)
 
-- No device-side system controls yet (by design — final instruction for
-  this phase). The connection + permission lifecycle is the deliverable.
-- Verification here is build/CI + unit tests of the pure status logic.
-  A real binder round-trip needs a physical device with Shizuku
-  installed and started (steps above); that is not claimable from CI.
+`ShizukuManager.execute(...)` now also serves validated, sealed
+`ShizukuAction` entries beyond the health probe: force-stop and
+clear-data for a validated package name, and Wi-Fi / Bluetooth /
+airplane-mode / mobile-data / location / dark-mode / battery-saver /
+screen-timeout toggles. They execute through a typed Shizuku **user
+service** (`IJarvisPrivilegedService` +
+`JarvisPrivilegedService`, bound lazily only when an action runs) whose
+methods contain **fixed command templates only** — there is still no
+string-command API anywhere, arguments are re-validated inside the
+privileged process, and callers verify the resulting Android state by
+reading it back. When Shizuku is not READY, toggles fall back to their
+official settings panels and force-stop/clear-data fail honestly.
+See [`PHONE_CONTROL.md`](PHONE_CONTROL.md) for the full matrix.
+
+## Limitations
+
+- Direct radio toggles depend on OEM `cmd`/`svc` availability and are
+  verified by read-back; unverifiable changes fall back to settings
+  panels instead of pretending.
+- Verification here is build/CI + unit tests of the pure logic
+  (status derivation, action validation, gate policy). A real binder
+  round-trip needs a physical device with Shizuku installed and
+  started (steps above); that is not claimable from CI.
 - Sui (RikkaApps' Magisk module) also works through the same provider
   path; its package isn't used for the installed-check — a live binder
   wins over package visibility in the status derivation.

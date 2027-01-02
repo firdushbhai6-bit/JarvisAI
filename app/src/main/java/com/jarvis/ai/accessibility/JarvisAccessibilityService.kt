@@ -163,6 +163,42 @@ class JarvisAccessibilityService : AccessibilityService() {
         return findScrollable(root)
     }
 
+    /**
+     * Physical-style swipe gesture across the centre of the screen.
+     * "up" moves content up (finger bottom→top), matching scroll-down
+     * intent; left/right go across. Returns true when the gesture was
+     * dispatched (the focused app may still ignore it).
+     */
+    fun swipeScreen(direction: String, distanceFraction: Float = 0.6f): Boolean {
+        val metrics = resources.displayMetrics
+        val w = metrics.widthPixels.toFloat()
+        val h = metrics.heightPixels.toFloat()
+        val cx = w / 2f
+        val cy = h / 2f
+        val dx = w * (distanceFraction / 2f).coerceIn(0.05f, 0.45f)
+        val dy = h * (distanceFraction / 2f).coerceIn(0.05f, 0.45f)
+        val (startX, startY, endX, endY) = when (direction.lowercase()) {
+            "down" -> Quad(cx, cy - dy, cx, cy + dy)
+            "left" -> Quad(cx + dx, cy, cx - dx, cy)
+            "right" -> Quad(cx - dx, cy, cx + dx, cy)
+            else -> Quad(cx, cy + dy, cx, cy - dy) // "up" and default
+        }
+        val path = android.graphics.Path().apply {
+            moveTo(startX, startY)
+            lineTo(endX, endY)
+        }
+        val gesture = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0L, 300L))
+            .build()
+        return try {
+            dispatchGesture(gesture, null, null)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private data class Quad(val a: Float, val b: Float, val c: Float, val d: Float)
+
     fun typeText(text: String, submit: Boolean = false, append: Boolean = false): Pair<Boolean, String> {
         val root = rootInActiveWindow ?: return false to "No active window found."
         val targetNode = findFocusedOrEditableNode(root)

@@ -25,6 +25,8 @@ import com.jarvis.ai.persona.PersonaId
 import com.jarvis.ai.ollama.OllamaErrorKind
 import com.jarvis.ai.ollama.OllamaException
 import com.jarvis.ai.ollama.OllamaUrls
+import com.jarvis.ai.automation.PermissionSnapshot
+import com.jarvis.ai.automation.PermissionStatusManager
 import com.jarvis.ai.shizuku.ShizukuPermissionOutcome
 import com.jarvis.ai.shizuku.ShizukuStatus
 import com.jarvis.ai.shizuku.userMessage
@@ -54,6 +56,22 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     val shizukuPrivilegeUid: StateFlow<Int?> = app.shizukuManager.privilegeUid
     private val _shizukuMessage = MutableStateFlow("")
     val shizukuMessage: StateFlow<String> = _shizukuMessage.asStateFlow()
+
+    /** Live permission snapshot for the Phone Control settings card. */
+    private val _permissionSnapshot = MutableStateFlow(
+        PermissionStatusManager.snapshot(app, app.shizukuManager.status.value)
+    )
+    val permissionSnapshot: StateFlow<PermissionSnapshot> = _permissionSnapshot.asStateFlow()
+
+    fun refreshPermissionStatus() {
+        app.shizukuManager.refresh()
+        _permissionSnapshot.value =
+            PermissionStatusManager.snapshot(app, app.shizukuManager.status.value)
+    }
+
+    fun openPermissionGuide(kind: String) {
+        PermissionStatusManager.openGuide(app, kind)
+    }
     val partialTranscript: StateFlow<String> = app.voiceEngine.partialTranscript
     val availableVoices: StateFlow<List<VoiceInfoItem>> = app.voiceEngine.availableVoices
     val isFloatingActive: StateFlow<Boolean> = JarvisFloatingService.isRunning

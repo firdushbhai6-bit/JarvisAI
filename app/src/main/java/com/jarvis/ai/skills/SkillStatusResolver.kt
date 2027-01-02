@@ -57,6 +57,10 @@ object SkillStatusResolver {
         "overlay", "floating" ->
             if (Settings.canDrawOverlays(app)) SkillStatus.READY
             else SkillStatus.NEEDS_PERMISSION
+        "shizuku" ->
+            if (app.shizukuManager.status.value ==
+                com.jarvis.ai.shizuku.ShizukuStatus.READY
+            ) SkillStatus.READY else SkillStatus.NEEDS_SETUP
         "notifications_access" ->
             if (NotificationAccessHolder.isConnected) SkillStatus.READY
             else SkillStatus.NEEDS_SETUP

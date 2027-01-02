@@ -11,7 +11,7 @@ object GeminiToolSchema {
         declarations.put(
             fn(
                 name = "open_app",
-                description = "Open an installed Android application by its name (e.g., YouTube, WhatsApp, Instagram, Chrome, Termux, Settings, Camera, Gallery).",
+                description = "Open an installed Android application by its name (e.g., YouTube, WhatsApp, Instagram, Chrome, Termux, Settings, Camera, Gallery). Also brings a running app back to the front (switching apps).",
                 props = mapOf(
                     "app_name" to prop("string", "Spoken or display name of the application to open.")
                 ),
@@ -104,7 +104,7 @@ object GeminiToolSchema {
                 props = mapOf(
                     "panel" to prop(
                         "string",
-                        "One of: wifi, bluetooth, mobile_network, location, airplane, battery_saver, display, sound, accessibility, overlay, quick_settings, main"
+                        "One of: wifi, bluetooth, mobile_network, location, airplane, battery_saver, display, sound, accessibility, overlay, quick_settings, developer, hotspot, data_usage, home, main"
                     )
                 ),
                 required = listOf("panel")
@@ -446,7 +446,7 @@ object GeminiToolSchema {
         declarations.put(
             fn(
                 name = "set_wifi",
-                description = "Turn Wi-Fi on or off at the user's request. On Android 10+ apps are forbidden from toggling Wi-Fi directly, so this opens the Wi-Fi settings panel instead and says so honestly. Never claim Wi-Fi changed unless the tool confirms it did.",
+                description = "Turn Wi-Fi on or off. Tries the official API on old Android, then a verified Shizuku direct toggle when Shizuku is ready, and only then opens the Wi-Fi settings panel saying nothing was toggled automatically. Report only what the tool confirms.",
                 props = mapOf(
                     "enabled" to prop("boolean", "true to turn Wi-Fi on, false to turn it off.")
                 ),
@@ -457,7 +457,7 @@ object GeminiToolSchema {
         declarations.put(
             fn(
                 name = "set_bluetooth",
-                description = "Turn Bluetooth on or off at the user's request. On Android 13+ apps cannot toggle Bluetooth directly, so this opens Bluetooth settings instead and says so honestly. Never claim Bluetooth changed unless the tool confirms it did.",
+                description = "Turn Bluetooth on or off. Tries the official API on old Android, then a verified Shizuku direct toggle when Shizuku is ready, and only then opens Bluetooth settings saying nothing was toggled automatically. Report only what the tool confirms.",
                 props = mapOf(
                     "enabled" to prop("boolean", "true to turn Bluetooth on, false to turn it off.")
                 ),
@@ -496,6 +496,345 @@ object GeminiToolSchema {
                     "key" to prop("string", "Notification key from read_notifications output.")
                 ),
                 required = listOf("key")
+            )
+        )
+
+        // ---- Phone-control upgrade (AndroidActionEngine) ----
+
+        declarations.put(
+            fn(
+                name = "set_airplane_mode",
+                description = "Turn airplane mode on or off. Needs Shizuku ready for a direct verified toggle; otherwise opens airplane settings and says nothing changed yet.",
+                props = mapOf("enabled" to prop("boolean", "true to turn airplane mode on, false to turn it off.")),
+                required = listOf("enabled")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "set_mobile_data",
+                description = "Turn mobile data on or off. Needs Shizuku ready for a direct verified toggle; otherwise opens mobile network settings honestly.",
+                props = mapOf("enabled" to prop("boolean", "true to enable mobile data, false to disable.")),
+                required = listOf("enabled")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "set_location",
+                description = "Turn device Location (GPS/services) on or off. Needs Shizuku ready for a direct verified toggle; otherwise opens Location settings honestly.",
+                props = mapOf("enabled" to prop("boolean", "true to turn location services on, false to turn them off.")),
+                required = listOf("enabled")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "set_dark_mode",
+                description = "Turn Android dark mode (night mode) on or off. Uses the public night-mode API when it works, then verified Shizuku; otherwise opens Display settings honestly.",
+                props = mapOf("enabled" to prop("boolean", "true for dark theme, false for light theme.")),
+                required = listOf("enabled")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "set_battery_saver",
+                description = "Turn battery saver on or off. Needs Shizuku ready for a direct verified toggle; otherwise opens Battery saver settings honestly.",
+                props = mapOf("enabled" to prop("boolean", "true to enable battery saver, false to disable.")),
+                required = listOf("enabled")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "set_screen_timeout",
+                description = "Set how long before the screen sleeps (screen-off timeout), in minutes. Works directly with Modify-system-settings permission or Shizuku, verified by read-back; otherwise opens Display settings.",
+                props = mapOf("timeout_minutes" to prop("integer", "Minutes of inactivity before screen-off, 1 to 60.")),
+                required = listOf("timeout_minutes")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "get_volume_level",
+                description = "Report the current volume level (with exact step count) for a stream. No args needed except the optional stream.",
+                props = mapOf("stream" to prop("string", "One of: media, ring, alarm, notification, call. Default media.")),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "list_installed_apps",
+                description = "List installed launchable apps on the device (names spoken-friendly).",
+                props = mapOf("limit" to prop("integer", "Maximum apps to list (1-50, default 25).")),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "get_app_info",
+                description = "Read-only details about one installed app: version, min/target Android API, system app or not, enabled, installer, install/update dates, granted permissions.",
+                props = mapOf(
+                    "app_name" to prop("string", "Spoken/display app name (e.g. WhatsApp)."),
+                    "package_name" to prop("string", "Android package name if known (e.g. com.whatsapp).")
+                ),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "open_app_settings",
+                description = "Open Android's App settings (App info) page for an installed app, where permissions, storage and force-stop live.",
+                props = mapOf(
+                    "app_name" to prop("string", "Spoken/display app name."),
+                    "package_name" to prop("string", "Android package name if known.")
+                ),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "force_stop_app",
+                description = "Force-stop an app through the Shizuku privileged connection. Fails honestly when Shizuku is not ready (Android has no public force-stop API). The app may ask the user's spoken confirmation first.",
+                props = mapOf(
+                    "app_name" to prop("string", "Spoken/display app name."),
+                    "package_name" to prop("string", "Android package name if known.")
+                ),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "clear_app_data",
+                description = "Erase ALL stored data of an app via Shizuku (pm clear): logins, chats' local data and settings of that app are lost. Always paused for the user's spoken approval first. Never use on JARVIS itself.",
+                props = mapOf(
+                    "app_name" to prop("string", "Spoken/display app name."),
+                    "package_name" to prop("string", "Android package name if known.")
+                ),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "uninstall_app",
+                description = "Start uninstalling an app: opens Android's own uninstall confirmation, so the app is removed only when the user confirms there. Always paused for spoken approval first, naming the exact app.",
+                props = mapOf(
+                    "app_name" to prop("string", "Spoken/display app name."),
+                    "package_name" to prop("string", "Android package name if known.")
+                ),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "get_storage_info",
+                description = "Report internal (and external, when distinct) storage free/total/used, plus JARVIS's own app/data/cache size when Usage access is granted.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "get_network_status",
+                description = "Report active connection (Wi-Fi/mobile/Ethernet, internet + validated), Wi-Fi name and IP when location permission allows, link speed, mobile-data/airplane/Wi-Fi/Bluetooth radio states.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "get_system_diagnostics",
+                description = "Read-only device diagnostics: device+Android, battery health/plugged, uptime, CPU cores, low-memory flag, thermal headroom when readable, JARVIS version, accessibility and missing-permission summary, Shizuku status.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "get_system_status",
+                description = "One-shot overall phone status: device/battery/radios/storage/RAM plus airplane, location, dark mode, battery saver, missing permissions and Shizuku state.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "open_camera",
+                description = "Open the Camera app.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "open_gallery",
+                description = "Open the Gallery/Photos app.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "open_contacts",
+                description = "Open the Contacts app.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "open_dialer",
+                description = "Open the phone dialer keypad (without calling anyone).",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "open_messaging",
+                description = "Open the default messaging (SMS) app.",
+                props = emptyMap(),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "send_sms_message",
+                description = "Send an SMS text to a saved contact (resolved by name) or a phone number, only when the user explicitly dictated it. Needs SMS permission; the system may pause for spoken approval when the recipient/message was not in the user's own words.",
+                props = mapOf(
+                    "contact_name" to prop("string", "Saved contact name to resolve (preferred)."),
+                    "phone_number" to prop("string", "Exact phone number if the user gave one."),
+                    "message" to prop("string", "Exact SMS text to send.")
+                ),
+                required = listOf("message")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "list_files",
+                description = "List files/folders in JARVIS-accessible storage. With no path, lists JARVIS's Documents folder. Paths outside accessible storage (public folders without All-files access) are refused honestly.",
+                props = mapOf("path" to prop("string", "Folder path to list (optional).")),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "search_files",
+                description = "Search the phone's media storage by file name (photos, videos, documents, downloads). Returns paths, sizes and types. Needs media/storage permission.",
+                props = mapOf("query" to prop("string", "Part of the file name to search for.")),
+                required = listOf("query")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "create_folder",
+                description = "Create a folder in JARVIS-accessible storage (default: JARVIS Documents folder).",
+                props = mapOf(
+                    "folder_name" to prop("string", "Name of the folder to create (no slashes)."),
+                    "parent_path" to prop("string", "Parent folder path (optional; default JARVIS Documents).")
+                ),
+                required = listOf("folder_name")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "copy_file",
+                description = "Copy a file within JARVIS-accessible storage (public folders need All-files access). Destination may be a folder path or a full new path; the copy is size-verified.",
+                props = mapOf(
+                    "source_path" to prop("string", "Existing file path to copy."),
+                    "dest_path" to prop("string", "Destination folder or file path.")
+                ),
+                required = listOf("source_path", "dest_path")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "move_file",
+                description = "Move a file within JARVIS-accessible storage (copy verified, then source removed). May pause for spoken approval.",
+                props = mapOf(
+                    "source_path" to prop("string", "Existing file path to move."),
+                    "dest_path" to prop("string", "Destination folder or file path.")
+                ),
+                required = listOf("source_path", "dest_path")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "rename_file",
+                description = "Rename a file or folder in JARVIS-accessible storage.",
+                props = mapOf(
+                    "path" to prop("string", "Current full path."),
+                    "new_name" to prop("string", "New name only (no path separators).")
+                ),
+                required = listOf("path", "new_name")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "delete_file",
+                description = "Delete a file or folder (recursively) in JARVIS-accessible storage. ALWAYS paused for the user's spoken approval naming the exact path first. Storage roots themselves are refused.",
+                props = mapOf("path" to prop("string", "Full path to delete.")),
+                required = listOf("path")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "open_file",
+                description = "Open a file (image, video, document, audio) with the matching Android app, by accessible path or by the name/path returned from search_files.",
+                props = mapOf("path" to prop("string", "File path or exact file name.")),
+                required = listOf("path")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "get_permission_status",
+                description = "Report every checked permission (microphone, contacts, phone, SMS, camera, location, Bluetooth, notifications, notification access, accessibility, overlay, write-settings, DND access, media/storage, all-files, usage access, battery exemption, Shizuku) with granted/missing and what to enable. Use whenever an action failed for permission or the user asks what JARVIS can/cannot do.",
+                props = mapOf("category" to prop("string", "Optional focus category; the full status is still reported.")),
+                required = emptyList()
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "open_permission_settings",
+                description = "Open the exact Android settings screen that grants a missing permission (accessibility, notification_access, microphone, contacts, phone, sms, camera, location, app_notifications, overlay, write_settings, dnd, storage, all_files, usage_stats, battery, shizuku, or app_permissions).",
+                props = mapOf("kind" to prop("string", "Which permission's settings screen to open.")),
+                required = listOf("kind")
+            )
+        )
+
+        declarations.put(
+            fn(
+                name = "swipe_screen",
+                description = "Perform a physical swipe gesture across the current screen (Accessibility). Use for carousels/pagers or when scroll actions do not move the content.",
+                props = mapOf("direction" to prop("string", "One of: up, down, left, right.")),
+                required = listOf("direction")
             )
         )
 

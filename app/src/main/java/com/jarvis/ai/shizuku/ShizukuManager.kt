@@ -1,13 +1,19 @@
 package com.jarvis.ai.shizuku
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.IBinder
+import com.jarvis.ai.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Connection state of the official Shizuku service, as JARVIS sees it.
@@ -91,9 +97,12 @@ internal fun shizukuReadyError(status: ShizukuStatus): String? =
  * Owns the official Shizuku connection lifecycle for JARVIS:
  * binder received/dead listeners, the self-permission request flow
  * (official pattern: pre-v11 check → checkSelfPermission →
- * shouldShowRequestPermissionRationale → requestPermission), and the
- * permission-gated [execute] entry point for explicitly-defined
- * [ShizukuAction]s only.
+ * shouldShowRequestPermissionRationale → requestPermission), the
+ * lazily-bound privileged user service (see [JarvisPrivilegedService]),
+ * and the permission-gated [execute] entry point for explicitly-defined
+ * [ShizukuAction]s only. Privileged actions run fixed command templates
+ * inside the user service — never caller-supplied shell text — and
+ * every caller is expected to verify the visible end state afterwards.
  *
  * Safety invariants:
  * - Everything is opt-in: nothing works until the user manually starts
@@ -129,6 +138,8 @@ class ShizukuManager(private val appContext: Context) {
     private val binderDeadListener = object : Shizuku.OnBinderDeadListener {
         override fun onBinderDead() {
             _privilegeUid.value = null
+            privilegedService = null
+            privilegedBindRequested.set(false)
             refresh()
         }
     }
@@ -141,6 +152,58 @@ class ShizukuManager(private val appContext: Context) {
 
     @Volatile
     private var listenersRegistered = false
+
+    // ---- Privileged user service (bound lazily, only when an action runs) ----
+
+    @Volatile
+    private var privilegedService: IJarvisPrivilegedService? = null
+
+    private val privilegedBindRequested = AtomicBoolean(false)
+
+    private val privilegedConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            privilegedService = binder?.let { IJarvisPrivilegedService.Stub.asInterface(it) }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            privilegedService = null
+            privilegedBindRequested.set(false)
+        }
+    }
+
+    private fun privilegedUserServiceArgs(): Shizuku.UserServiceArgs =
+        Shizuku.UserServiceArgs(ComponentName(appContext, JarvisPrivilegedService::class.java))
+            .processNameSuffix("privileged")
+            .daemon(false)
+            .version(USER_SERVICE_VERSION)
+            .debuggable(BuildConfig.DEBUG)
+
+    /**
+     * Returns the bound privileged user service, starting it if needed.
+     * Null when Shizuku is not READY, the bind call fails, or the service
+     * does not connect within [timeoutMs] -- callers must treat null as
+     * "Shizuku unavailable" and fall back honestly, never as success.
+     */
+    suspend fun awaitPrivilegedService(timeoutMs: Long = 10_000): IJarvisPrivilegedService? {
+        privilegedService?.let { return it }
+        if (!isReady()) return null
+        if (privilegedBindRequested.compareAndSet(false, true)) {
+            val bound = withContext(Dispatchers.Main) {
+                runCatching { Shizuku.bindUserService(privilegedUserServiceArgs(), privilegedConnection) }
+                    .isSuccess
+            }
+            if (!bound) {
+                privilegedBindRequested.set(false)
+                return null
+            }
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            privilegedService?.let { return it }
+            delay(200)
+        }
+        return privilegedService
+    }
 
     init {
         registerListeners()
@@ -222,8 +285,11 @@ class ShizukuManager(private val appContext: Context) {
     /**
      * Executes one explicitly-defined [action] — permission-gated.
      * Refuses (failure Result with a readable reason) unless READY.
-     * This phase implements only [ShizukuAction.PingService], which runs
-     * no shell command and changes nothing.
+     * [ShizukuAction.PingService] runs no shell command and changes
+     * nothing; every other action maps to exactly one typed user-service
+     * method running a fixed command template. A success Result means
+     * that fixed command exited 0 — callers that can read the resulting
+     * state (radio on/off, setting value) must verify it themselves.
      */
     suspend fun execute(action: ShizukuAction): Result<String> =
         withContext(Dispatchers.IO) {
@@ -237,12 +303,74 @@ class ShizukuManager(private val appContext: Context) {
                     val version = runCatching { Shizuku.getVersion() }.getOrNull()
                     Result.success(
                         "Shizuku binder alive (uid=${uid ?: "unknown"}, " +
-                            "api=${version ?: "unknown"}). No command was executed: " +
-                            "this phase wires the safe connection only."
+                            "api=${version ?: "unknown"}). No command was executed."
                     )
                 }
+                is ShizukuAction.ForceStopPackage ->
+                    callPrivileged("Force-stop ${action.packageName}") {
+                        it.forceStopPackage(action.packageName)
+                    }
+                is ShizukuAction.ClearPackageData ->
+                    callPrivileged("Clear data of ${action.packageName}") {
+                        it.clearPackageData(action.packageName)
+                    }
+                is ShizukuAction.SetWifiEnabled ->
+                    callPrivileged("Set Wi-Fi ${if (action.enabled) "on" else "off"}") {
+                        it.setWifiEnabled(action.enabled)
+                    }
+                is ShizukuAction.SetBluetoothEnabled ->
+                    callPrivileged("Set Bluetooth ${if (action.enabled) "on" else "off"}") {
+                        it.setBluetoothEnabled(action.enabled)
+                    }
+                is ShizukuAction.SetAirplaneModeEnabled ->
+                    callPrivileged("Set airplane mode ${if (action.enabled) "on" else "off"}") {
+                        it.setAirplaneModeEnabled(action.enabled)
+                    }
+                is ShizukuAction.SetMobileDataEnabled ->
+                    callPrivileged("Set mobile data ${if (action.enabled) "on" else "off"}") {
+                        it.setMobileDataEnabled(action.enabled)
+                    }
+                is ShizukuAction.SetLocationEnabled ->
+                    callPrivileged("Set location ${if (action.enabled) "on" else "off"}") {
+                        it.setLocationEnabled(action.enabled)
+                    }
+                is ShizukuAction.SetNightModeEnabled ->
+                    callPrivileged("Set dark mode ${if (action.enabled) "on" else "off"}") {
+                        it.setNightModeEnabled(action.enabled)
+                    }
+                is ShizukuAction.SetBatterySaverEnabled ->
+                    callPrivileged("Set battery saver ${if (action.enabled) "on" else "off"}") {
+                        it.setBatterySaverEnabled(action.enabled)
+                    }
+                is ShizukuAction.SetScreenTimeout ->
+                    callPrivileged("Set screen timeout ${action.timeoutMs}ms") {
+                        it.setScreenTimeoutMs(action.timeoutMs)
+                    }
             }
         }
+
+    /** One typed user-service call; maps its exit code honestly. */
+    private suspend fun callPrivileged(description: String, block: (IJarvisPrivilegedService) -> Int): Result<String> {
+        val service = awaitPrivilegedService()
+            ?: return Result.failure(
+                IllegalStateException(
+                    "$description was NOT executed: the Shizuku privileged service " +
+                        "could not be started (connection failed or timed out)."
+                )
+            )
+        val exitCode = runCatching { block(service) }.getOrElse { e ->
+            return Result.failure(
+                IllegalStateException("$description was NOT executed: privileged IPC failed (${e.message}).")
+            )
+        }
+        return if (exitCode == 0) {
+            Result.success("$description completed through Shizuku (privileged exit 0).")
+        } else {
+            Result.failure(
+                IllegalStateException("$description failed (privileged exit $exitCode). No success is claimed.")
+            )
+        }
+    }
 
     private fun isShizukuPackageInstalled(): Boolean = runCatching {
         @Suppress("DEPRECATION")
@@ -253,5 +381,12 @@ class ShizukuManager(private val appContext: Context) {
     companion object {
         const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         const val REQUEST_CODE = 4242
+
+        /**
+         * User-service version. Shizuku recreates the privileged process
+         * when this changes -- bump it whenever JarvisPrivilegedService
+         * or IJarvisPrivilegedService changes implementation.
+         */
+        const val USER_SERVICE_VERSION = 1
     }
 }

@@ -2,9 +2,7 @@ package com.jarvis.ai.automation
 
 import android.content.Context
 import android.content.Intent
-import android.bluetooth.BluetoothManager
 import android.net.Uri
-import android.net.wifi.WifiManager
 import com.jarvis.ai.accessibility.JarvisAccessibilityService
 import com.jarvis.ai.accessibility.ScreenContextHolder
 import com.jarvis.ai.data.db.JarvisDao
@@ -57,8 +55,19 @@ class JarvisActionEngine(
      * yet, and null keeps legacy/test constructions exactly as before.
      * Real actions must be added as validated ShizukuAction entries.
      */
-    private val shizukuManager: ShizukuManager? = null
+    private val shizukuManager: ShizukuManager? = null,
+    /**
+     * Unified phone-control router (AndroidActionEngine). Tools it owns
+     * (radios, packages, storage/network/diagnostics, files, SMS,
+     * permissions, swipe) are delegated to it AFTER this class's
+     * security pre-check/confirmation gate. Null in legacy/test
+     * constructions builds a default router from the same components.
+     */
+    androidActionEngine: AndroidActionEngine? = null
 ) {
+
+    private val androidEngine: AndroidActionEngine = androidActionEngine
+        ?: AndroidActionEngine(context, appLauncher, contactsCaller, hardwareController, shizukuManager)
 
     /** Live Shizuku connection status, or null when not wired. */
     fun shizukuStatus(): ShizukuStatus? = shizukuManager?.status?.value
@@ -135,6 +144,10 @@ class JarvisActionEngine(
 
     suspend fun execute(call: GeminiToolCall, userCommandText: String = ""): ToolExecutionResult {
         securityPreCheck(call, userCommandText)?.let { return it }
+        // Unified phone-control tools (allowlisted AndroidActionEngine set)
+        // run only after the gate above; everything else keeps its
+        // original branch below.
+        androidEngine.execute(call)?.let { return it }
         val args = call.args
         return when (call.name) {
             "schedule_reminder", "schedule_alarm" -> {
@@ -570,76 +583,6 @@ class JarvisActionEngine(
 
             "get_device_info" -> {
                 ToolExecutionResult(true, DeviceInfoFormatter.format(DeviceInfoProvider.collect(context)))
-            }
-
-            "set_wifi" -> {
-                val enabled = args.optBoolean("enabled", false)
-                @Suppress("DEPRECATION")
-                when (DeviceTogglePolicy.wifiRoute(android.os.Build.VERSION.SDK_INT)) {
-                    ToggleRoute.OPEN_SETTINGS -> {
-                        hardwareController.openSettingsPanel("wifi")
-                        ToolExecutionResult(
-                            true,
-                            "Android does not allow apps to toggle Wi-Fi directly (restriction since Android 10), " +
-                                "so nothing was changed automatically. I opened the Wi-Fi settings panel — " +
-                                "please toggle Wi-Fi there. Do not claim Wi-Fi is ${if (enabled) "on" else "off"} yet."
-                        )
-                    }
-                    ToggleRoute.TRY_OFFICIAL_API -> {
-                        val wm = context.applicationContext
-                            .getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                        val ok = try {
-                            wm?.setWifiEnabled(enabled) == true
-                        } catch (e: Exception) {
-                            false
-                        }
-                        if (ok) {
-                            ToolExecutionResult(true, if (enabled) "Wi-Fi turned on." else "Wi-Fi turned off.")
-                        } else {
-                            hardwareController.openSettingsPanel("wifi")
-                            ToolExecutionResult(
-                                true,
-                                "The system would not let the app change Wi-Fi directly, so I opened Wi-Fi " +
-                                    "settings instead — nothing was toggled automatically."
-                            )
-                        }
-                    }
-                }
-            }
-
-            "set_bluetooth" -> {
-                val enabled = args.optBoolean("enabled", false)
-                @Suppress("DEPRECATION")
-                when (DeviceTogglePolicy.bluetoothRoute(android.os.Build.VERSION.SDK_INT)) {
-                    ToggleRoute.OPEN_SETTINGS -> {
-                        hardwareController.openSettingsPanel("bluetooth")
-                        ToolExecutionResult(
-                            true,
-                            "Android does not allow apps to toggle Bluetooth directly (restriction since Android 13), " +
-                                "so nothing was changed automatically. I opened Bluetooth settings — " +
-                                "please toggle it there. Do not claim Bluetooth is ${if (enabled) "on" else "off"} yet."
-                        )
-                    }
-                    ToggleRoute.TRY_OFFICIAL_API -> {
-                        val adapter = (context.applicationContext
-                            .getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-                        val ok = try {
-                            if (enabled) adapter?.enable() == true else adapter?.disable() == true
-                        } catch (e: Exception) {
-                            false
-                        }
-                        if (ok) {
-                            ToolExecutionResult(true, if (enabled) "Bluetooth turned on." else "Bluetooth turned off.")
-                        } else {
-                            hardwareController.openSettingsPanel("bluetooth")
-                            ToolExecutionResult(
-                                true,
-                                "The system would not let the app change Bluetooth directly, so I opened " +
-                                    "Bluetooth settings instead — nothing was toggled automatically."
-                            )
-                        }
-                    }
-                }
             }
 
             "read_notifications" -> {

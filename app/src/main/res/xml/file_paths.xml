@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Roots FileController may share with viewer apps via FileProvider.
+     Mirrors FileController.writableRoots(): app-internal + app-specific
+     external storage. (Public-storage files with All-files access are
+     shared through the same provider only when they live under the
+     external storage root below; MediaStore items use their own URIs.) -->
+<paths>
+    <files-path name="internal_files" path="." />
+    <cache-path name="internal_cache" path="." />
+    <external-files-path name="external_files" path="." />
+    <external-cache-path name="external_cache" path="." />
+    <external-path name="external_root" path="." />
+</paths>

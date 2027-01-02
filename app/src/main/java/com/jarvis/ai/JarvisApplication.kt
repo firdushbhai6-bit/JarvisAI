@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import com.jarvis.ai.automation.AndroidActionEngine
 import com.jarvis.ai.automation.AppLauncher
 import com.jarvis.ai.automation.ContactsCaller
 import com.jarvis.ai.automation.HardwareController
@@ -78,8 +79,9 @@ class JarvisApplication : Application() {
 
         geminiClient = GeminiClient()
         ollamaClient = OllamaClient()
-        // Official Shizuku connection (status/permission only this phase;
-        // fully inert when Shizuku is absent -- see ShizukuManager).
+        // Official Shizuku connection + allowlisted privileged actions
+        // (typed user service, fixed command templates only; fully inert
+        // when Shizuku is absent -- see ShizukuManager).
         shizukuManager = ShizukuManager(this)
         appLauncher = AppLauncher(this, dao, personaProvider)
         contactsCaller = ContactsCaller(this)
@@ -99,7 +101,14 @@ class JarvisApplication : Application() {
             personaProvider = personaProvider,
             confirmationGate = confirmationGate,
             gmailManager = gmailManager,
-            shizukuManager = shizukuManager
+            shizukuManager = shizukuManager,
+            androidActionEngine = AndroidActionEngine(
+                context = this,
+                appLauncher = appLauncher,
+                contactsCaller = contactsCaller,
+                hardwareController = hardwareController,
+                shizukuManager = shizukuManager
+            )
         )
         voiceEngine = JarvisVoiceEngine(this, configStore, appScope, personaProvider)
         brain = JarvisBrain(

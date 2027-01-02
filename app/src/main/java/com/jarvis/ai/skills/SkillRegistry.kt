@@ -57,7 +57,7 @@ object SkillRegistry {
             minSdk = 26,
             confirmation = SkillConfirmation.DIRECT_COMMAND,
             toolNames = listOf(
-                "click_ui_element", "type_text", "scroll_screen",
+"click_ui_element", "type_text", "scroll_screen", "swipe_screen",
                 "read_screen", "navigate_system", "take_screenshot"
             ),
             statusKey = "accessibility"
@@ -79,7 +79,10 @@ object SkillRegistry {
             permissionLabel = null,
             minSdk = 26,
             confirmation = SkillConfirmation.NONE,
-            toolNames = listOf("open_app", "search_installed_apps", "open_url"),
+            toolNames = listOf(
+                "open_app", "search_installed_apps", "list_installed_apps",
+                "get_app_info", "open_app_settings", "open_url"
+            ),
             statusKey = "always"
         ),
         SkillDefinition(
@@ -89,7 +92,10 @@ object SkillRegistry {
             permissionLabel = "Contacts + Phone",
             minSdk = 26,
             confirmation = SkillConfirmation.DIRECT_COMMAND,
-            toolNames = listOf("find_contact", "make_call"),
+            toolNames = listOf(
+                "find_contact", "make_call", "open_contacts", "open_dialer",
+                "open_messaging", "send_sms_message"
+            ),
             statusKey = "contacts"
         ),
         SkillDefinition(
@@ -150,8 +156,10 @@ object SkillRegistry {
             minSdk = 26,
             confirmation = SkillConfirmation.OS_CONFIRMATION,
             toolNames = listOf(
-                "set_volume", "set_brightness", "set_dnd", "flashlight_control",
-                "set_wifi", "set_bluetooth", "open_system_settings"
+                "set_volume", "get_volume_level", "set_brightness", "set_dnd", "flashlight_control",
+                "set_wifi", "set_bluetooth", "set_airplane_mode", "set_mobile_data",
+                "set_location", "set_dark_mode", "set_battery_saver", "set_screen_timeout",
+                "open_system_settings"
             ),
             statusKey = "always"
         ),
@@ -162,7 +170,10 @@ object SkillRegistry {
             permissionLabel = null,
             minSdk = 26,
             confirmation = SkillConfirmation.NONE,
-            toolNames = listOf("get_device_info", "get_battery_status", "get_current_time"),
+            toolNames = listOf(
+                "get_device_info", "get_battery_status", "get_current_time",
+                "get_storage_info", "get_network_status", "get_system_diagnostics", "get_system_status"
+            ),
             statusKey = "always"
         ),
         SkillDefinition(
@@ -212,8 +223,41 @@ object SkillRegistry {
             permissionLabel = "Camera",
             minSdk = 26,
             confirmation = SkillConfirmation.NONE,
-            toolNames = emptyList(),
+            toolNames = listOf("open_camera", "open_gallery"),
             statusKey = "camera"
+        ),
+        SkillDefinition(
+            id = "app_management",
+            title = "App Management",
+            description = "App details, force-stop and clear-data via Shizuku, uninstall via Android confirmation",
+            permissionLabel = "Spoken approval; force-stop/clear need Shizuku",
+            minSdk = 26,
+            confirmation = SkillConfirmation.SPOKEN_APPROVAL,
+            toolNames = listOf("force_stop_app", "clear_app_data", "uninstall_app"),
+            statusKey = "shizuku"
+        ),
+        SkillDefinition(
+            id = "files",
+            title = "Storage & Files",
+            description = "Search, list, create folders, copy, move, rename, delete and open files in accessible storage",
+            permissionLabel = "Storage access for public folders",
+            minSdk = 26,
+            confirmation = SkillConfirmation.SPOKEN_APPROVAL,
+            toolNames = listOf(
+                "list_files", "search_files", "create_folder", "copy_file",
+                "move_file", "rename_file", "delete_file", "open_file"
+            ),
+            statusKey = "always"
+        ),
+        SkillDefinition(
+            id = "permissions_manager",
+            title = "Permission Manager",
+            description = "Live status of every permission JARVIS needs, with one-tap guides to the right Android settings screen",
+            permissionLabel = "System permission screens",
+            minSdk = 26,
+            confirmation = SkillConfirmation.NONE,
+            toolNames = listOf("get_permission_status", "open_permission_settings"),
+            statusKey = "always"
         )
     )
 
